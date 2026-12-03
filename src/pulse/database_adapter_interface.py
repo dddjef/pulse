@@ -43,6 +43,9 @@ class PulseDatabase:
             "repository VARCHAR(255)",
             "metas LONGTEXT"
         ],
+        'PendingVersion': [
+            "user VARCHAR(255)"
+        ],
         'CommitProduct': [
             "product_type VARCHAR(255)",
             "products_inputs LONGTEXT"
@@ -79,11 +82,16 @@ class PulseDatabase:
         raise NotImplementedError
 
     def create(self, project_name, entity_type, uri, data_dict):
-        """create an entity. Raise PulseDatabaseError if it already exists"""
+        """create an entity. Raise PulseDatabaseError if it already exists.
+        Must be atomic : when two clients create the same entity, only one succeeds."""
         raise NotImplementedError
 
     def update(self, project_name, entity_type, uri, data_dict):
         """update some attributes of an entity. Raise PulseDatabaseMissingObject if it does not exist"""
+        raise NotImplementedError
+
+    def delete(self, project_name, entity_type, uri):
+        """delete an entity. Raise PulseDatabaseMissingObject if it does not exist"""
         raise NotImplementedError
 
     def read(self, project_name, entity_type, uri):

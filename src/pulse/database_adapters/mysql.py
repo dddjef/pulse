@@ -152,6 +152,13 @@ class Database(PulseDatabase):
         self.cursor.execute(cmd, list(data.values()))
         self.connection.commit()
 
+    def delete(self, project_name, entity_type, uri):
+        self.cursor.execute("USE " + project_name)
+        self.cursor.execute("DELETE FROM " + entity_type + " WHERE uri = %s", (uri,))
+        if self.cursor.rowcount == 0:
+            raise PulseDatabaseMissingObject(uri)
+        self.connection.commit()
+
     def read(self, project_name, entity_type, uri):
         self.connection.commit()
         cursor = self.connection.cursor(dictionary=True)

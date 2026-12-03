@@ -57,6 +57,9 @@ class Repository(PulseRepository):
 
     @staticmethod
     def _copy_files(relative_filepath_list, source_root, destination_root):
+        # a previous interrupted upload of this version may have left files : start clean
+        if os.path.exists(destination_root):
+            shutil.rmtree(destination_root)
         os.makedirs(destination_root)
 
         for filepath_rel in relative_filepath_list:

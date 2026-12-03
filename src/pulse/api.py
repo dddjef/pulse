@@ -542,14 +542,15 @@ class Work(LocalProduct):
         """
         self._check_exists_in_user_workspace()
         # check current the user permission
+        self.resource.db_read()
         if self.resource.user_needs_lock():
-            raise PulseError("resource is locked by another user : " + self.resource.lock_user)
+            raise PulseResourceLocked("resource is locked by another user : " + self.resource.lock_user)
 
         # check the work is up to date
         last_version = self.resource.get_last_version()
         expected_version = last_version + 1
         if not self.version == expected_version:
-            raise PulseError("Your version is deprecated, it should be based on " + str(last_version))
+            raise PulseVersionConflict("Your version is deprecated, it should be based on " + str(last_version))
 
         # check the work status
         if not self.status():
@@ -562,32 +563,34 @@ class Work(LocalProduct):
             except PulseDatabaseMissingObject:
                 raise PulseError("Input should be commit first : " + input_uri)
 
-        # lock the resource to prevent concurrent commit
-        lock_state = self.resource.lock_state
-        lock_user = self.resource.lock_user
-        self.resource.set_lock(True, self.project.cnx.user_name + "_commit", steal=True)
-
-        # copy work files to a new version in repository
-        work_files = fu.get_file_list(self.directory, [cfg.work_output_dir, cfg.work_input_dir])
-        product_files = fu.get_file_list(self.product_directory)
-
+        # reserve the version. The creation is atomic : if two users publish the same version,
+        # only one gets the reservation, and the other can't overwrite its files in the repository
         published_version = PublishedVersion(self.resource, self.version)
-        published_version.create(
-            files=self._get_work_files(),
-            work_directories=fu.get_directory_list(self.directory, [cfg.work_output_dir, cfg.work_input_dir]),
-            product_directories=fu.get_directory_list(self.product_directory),
-            comment=comment,
-            work_inputs=self.get_inputs()
-        )
+        self._reserve_version(published_version.uri)
 
-        published_version.project.cnx.repositories[self.resource.repository].upload_resource_commit(
-            self.project.name,
-            published_version.uri,
-            self.directory,
-            work_files,
-            published_version.directory,
-            product_files
+        try:
+            # upload work files and products to the repository
+            work_files = fu.get_file_list(self.directory, [cfg.work_output_dir, cfg.work_input_dir])
+            product_files = fu.get_file_list(self.product_directory)
+            self.project.cnx.repositories[self.resource.repository].upload_resource_commit(
+                self.project.name,
+                published_version.uri,
+                self.directory,
+                work_files,
+                published_version.directory,
+                product_files
             )
+
+            # register the version in the database, last : the version exists only if everything succeeded
+            published_version.create(
+                files=self._get_work_files(),
+                work_directories=fu.get_directory_list(self.directory, [cfg.work_output_dir, cfg.work_input_dir]),
+                product_directories=fu.get_directory_list(self.product_directory),
+                comment=comment,
+                work_inputs=self.get_inputs()
+            )
+        finally:
+            self.project.cnx.db.delete(self.project.name, "PendingVersion", published_version.uri)
 
         # remove work product data
         os.remove(self.pulse_product_data_file)
@@ -603,11 +606,32 @@ class Work(LocalProduct):
             except PulseDatabaseMissingObject:
                 pass
 
-        # restore the resource lock state
-        self.resource.set_lock(lock_state, lock_user, steal=True)
-
         published_version.init_local_product_data()
         return published_version
+
+    def _reserve_version(self, version_uri):
+        """
+        atomically reserve a version before publishing it.
+        A reservation left by an interrupted publish of the same user can be taken over.
+        """
+        db = self.project.cnx.db
+        user = self.project.cnx.user_name
+        try:
+            db.create(self.project.name, "PendingVersion", version_uri, {"user": user})
+        except PulseDatabaseError:
+            try:
+                owner = db.read(self.project.name, "PendingVersion", version_uri)["user"]
+            except PulseDatabaseMissingObject:
+                raise PulseVersionConflict("version just published by someone else : " + version_uri)
+            if owner != user:
+                raise PulseVersionConflict(version_uri + " is being published by " + str(owner))
+        # someone may have published this version between our checks and the reservation
+        try:
+            db.read(self.project.name, "PublishedVersion", version_uri)
+        except PulseDatabaseMissingObject:
+            return
+        db.delete(self.project.name, "PendingVersion", version_uri)
+        raise PulseVersionConflict("version just published by someone else : " + version_uri)
 
     def restore_template_products(self):
         if self.resource.entity != cfg.template_name:
@@ -781,9 +805,27 @@ class Resource(PulseDbObject):
     def lock_user(self):
         return self._storage_vars["lock_user"]
 
+    def list_versions(self):
+        """
+        return the sorted list of published version numbers of this resource
+        """
+        uris = self.project.list_published_versions(uri_pattern=(self.uri + "@*"))
+        versions = []
+        for uri in uris:
+            uri_dict = uri_standards.convert_to_dict(uri)
+            # the pattern is a glob : double check it's really this resource
+            if uri_standards.convert_from_dict({"entity": uri_dict["entity"],
+                                                "resource_type": uri_dict["resource_type"]}) != self.uri:
+                continue
+            versions.append(int(uri_dict["version"]))
+        return sorted(versions)
+
     def get_last_version(self):
-        versions = self.project.list_published_versions(uri_pattern=(self.uri + "*"))
-        return len(versions)
+        """
+        return the last published version number, 0 if nothing is published
+        """
+        versions = self.list_versions()
+        return versions[-1] if versions else 0
 
     @property
     def resource_type(self):
@@ -877,14 +919,14 @@ class Resource(PulseDbObject):
         except PulseError:
             return None
 
-    def checkout(self, index="last", destination_folder=None, restore_products="template", resolve_conflict="error"):
+    def checkout(self, index="last", restore_products="template", resolve_conflict="error"):
         """
         Download the resource work files in the user work space.
         Download related dependencies if they are not available in user products space
         If the incoming work have input product, those product can be in conflict with local product, by default the
         checkout process will fail with no consequence.
         :param restore_products: could be : none, template, or last.
-        :param destination_folder: where the resource will be checkout, if not set, project config is used
+        To checkout in another place than the user sandbox (ie: a publishing tool), use Project.set_local_roots
         :param index: the commit index to checkout. If not set, the last one will be used
         :param resolve_conflict: can be "error", "mine", or "theirs" depending how Pulse should resolve the conflict.
         """
@@ -897,8 +939,7 @@ class Resource(PulseDbObject):
         if os.path.exists(work.data_file):
             return Work(self.project, self.uri).read()
 
-        if not destination_folder:
-            destination_folder = self.sandbox_path
+        destination_folder = work.directory
 
         # create the work object
         last_version = self.get_last_version()
@@ -956,7 +997,7 @@ class Resource(PulseDbObject):
                 work.restore_template_products()
             except PulseDatabaseMissingObject:
                 pass
-        elif source_commit == "last" and source_commit:
+        elif restore_products == "last" and source_commit:
             source_commit.download(destination_folder=work.product_directory)
 
         # download requested input products if needed
@@ -1074,6 +1115,20 @@ class Project(PulseDbObject):
         self._abs_work_user_root = os.path.expandvars(self.work_user_root)
         self._abs_product_user_root = os.path.expandvars(self.product_user_root)
 
+    def set_local_roots(self, work_user_root=None, product_user_root=None):
+        """
+        override the local work and product roots of this project instance only (nothing is saved).
+        Useful for tools working in their own sandbox, like a publishing tool updating many resources.
+        Environment variables are expanded.
+
+        :param work_user_root: string
+        :param product_user_root: string
+        """
+        if work_user_root:
+            self._abs_work_user_root = os.path.expandvars(work_user_root)
+        if product_user_root:
+            self._abs_product_user_root = os.path.expandvars(product_user_root)
+
     def get_sandbox_path(self, uri):
         return os.path.join(self.abs_work_user_root, self.name, uri)
 
@@ -1129,15 +1184,9 @@ class Project(PulseDbObject):
         resource.db_read()
 
         if not uri_dict['version'] or uri_dict['version'] == "last":
-            commits = self.cnx.db.find_uris(
-                self.name,
-                "PublishedVersion",
-                uri_standards.edit(uri_string, {"version": "*"})
-            )
-            if not commits:
+            last_version = resource.get_last_version()
+            if not last_version:
                 raise PulseMissingNode("No published version found for :" + uri_string)
-            commits.sort()
-            last_version = uri_standards.convert_to_dict(commits[-1])["version"]
             return resource.get_commit(last_version)
 
         else:

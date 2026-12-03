@@ -68,15 +68,19 @@ class Database(PulseDatabase):
 
     def create(self, project_name, entity_type, uri, data):
         json_filepath = self._get_json_filepath(project_name, entity_type, uri)
-        if os.path.exists(json_filepath):
+        os.makedirs(os.path.dirname(json_filepath), exist_ok=True)
+        # "x" mode creates the file exclusively : only one client can create a given entity
+        try:
+            with open(json_filepath, "x") as write_file:
+                json.dump(data, write_file, indent=4, sort_keys=True)
+        except FileExistsError:
             raise PulseDatabaseError("node already exists:" + uri)
 
-        json_folder = os.path.dirname(json_filepath)
-        if not os.path.exists(json_folder):
-            os.makedirs(json_folder)
-
-        with open(json_filepath, "w") as write_file:
-            json.dump(data, write_file, indent=4, sort_keys=True)
+    def delete(self, project_name, entity_type, uri):
+        json_filepath = self._get_json_filepath(project_name, entity_type, uri)
+        if not os.path.exists(json_filepath):
+            raise PulseDatabaseMissingObject(uri)
+        os.remove(json_filepath)
 
     def update(self, project_name, entity_type, uri, data_dict):
         json_filepath = self._get_json_filepath(project_name, entity_type, uri)

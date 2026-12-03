@@ -79,3 +79,11 @@ class PulseWorkConflict(Exception):
 
     def __str__(self):
         return self._reason
+
+
+class PulseResourceLocked(PulseError):
+    """the resource is locked by another user"""
+
+
+class PulseVersionConflict(PulseError):
+    """the version is already published, or being published by someone else"""
