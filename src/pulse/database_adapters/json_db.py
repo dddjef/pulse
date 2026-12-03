@@ -1,3 +1,4 @@
+import getpass
 import json
 import os
 import glob
@@ -60,10 +61,10 @@ class Database(PulseDatabase):
         uris = []
         for path in glob.glob(self._get_json_filepath(project_name, entity_type, uri_pattern)):
             uris.append((os.path.splitext(os.path.basename(path))[0]).replace("%", ":"))
-        return uris
+        return sorted(uris)
 
     def get_user_name(self):
-        return os.environ.get('USERNAME')
+        return getpass.getuser()
 
     def create(self, project_name, entity_type, uri, data):
         json_filepath = self._get_json_filepath(project_name, entity_type, uri)

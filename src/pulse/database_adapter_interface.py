@@ -51,25 +51,41 @@ class PulseDatabase:
     adapter_version = '0.0.1'
 
     def create_repository(self, name, adapter, login, password, settings):
-        pass
+        """register a new repository. Raise PulseDatabaseError if it already exists"""
+        raise NotImplementedError
 
     def get_repositories(self):
-        pass
+        """return a dict {repository name: repository data dict}"""
+        raise NotImplementedError
 
     def get_projects(self):
-        pass
+        """return the list of project names"""
+        raise NotImplementedError
 
     def create_project(self, project_name):
-        pass
+        """create a new project. Raise PulseDatabaseError if it already exists"""
+        raise NotImplementedError
+
+    def delete_project(self, project_name):
+        """delete a project and all its entities"""
+        raise NotImplementedError
 
     def find_uris(self, project_name, entity_type, uri_pattern):
-        pass
+        """return the sorted list of uris matching a glob pattern (* and ?) for an entity type"""
+        raise NotImplementedError
 
     def get_user_name(self):
-        pass
+        """return the current user name"""
+        raise NotImplementedError
 
-    def write(self, project_name, entity_type, uri, data_dict):
-        pass
+    def create(self, project_name, entity_type, uri, data_dict):
+        """create an entity. Raise PulseDatabaseError if it already exists"""
+        raise NotImplementedError
+
+    def update(self, project_name, entity_type, uri, data_dict):
+        """update some attributes of an entity. Raise PulseDatabaseMissingObject if it does not exist"""
+        raise NotImplementedError
 
     def read(self, project_name, entity_type, uri):
-        pass
+        """return the entity data dict. Raise PulseDatabaseMissingObject if it does not exist"""
+        raise NotImplementedError

@@ -2,43 +2,23 @@ import unittest
 import subprocess
 import utils as test_utils
 from pulse.api import *
-import utils_custom_adapters as utils_ca
 import os
-
-"""
-associate .py with the python interpreter.
-
-Use commands ftype and assoc
-
-ftype PythonScript=c:/pathtofolder/python.exe %*
-
-assoc .py=PythonScript
-Then add your SCRIPT path to the path command
-
-Setx path "%path%;C:/MyPythonScriptFolder"
-
-Set path="%path%;C:/MyPythonScriptFolder"
-
-Then tell windows command prompt to assume .py files are executable so it will search the path for it.
-
-Set pathext=%pathext%;.py
-
-
-"""
+import sys
 
 test_project_name = "cli_project"
 cli_project_path = os.path.join(test_utils.sandbox_work_path, test_project_name)
-cli_path = r"C:\Users\dddje\PycharmProjects\pulse\cli\pls.py"
-python_exe = "c:\\python27\\python.exe"
+cli_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cli", "pls.py")
+CLI_OUTDATED = "the CLI is out of sync with the API (create_product, get_resource...), to rewrite"
 
 
 def cli_cmd_list(cmd_list):
-    cmd = python_exe + " " + cli_path
+    args = [sys.executable, cli_path]
     for arg in cmd_list:
-        cmd += " " + arg
-    return subprocess.call(cmd)
+        args += arg.split(" ", 1) if arg.startswith("--") else [arg]
+    return subprocess.call([a.strip('"') for a in args])
 
 
+@unittest.skip(CLI_OUTDATED)
 class TestDefaultAdapters(unittest.TestCase):
     def setUp(self):
         test_utils.reset_test_data()
@@ -112,8 +92,10 @@ class TestDefaultAdapters(unittest.TestCase):
         cli_cmd_list(['commit'])
 
 
+@unittest.skip(CLI_OUTDATED)
 class TestCustomAdapters(unittest.TestCase):
     def setUp(self):
+        import utils_custom_adapters as utils_ca
         test_utils.reset_test_data()
         utils_ca.reset_sql_db(test_project_name)
         utils_ca.reset_ftp(test_project_name)

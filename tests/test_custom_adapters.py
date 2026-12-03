@@ -3,7 +3,7 @@ import unittest
 import os
 import utils
 import utils_custom_adapters as utils_ca
-import test as standard_test
+import test_api as standard_test
 test_project_name = "test"
 
 """

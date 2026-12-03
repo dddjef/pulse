@@ -394,8 +394,8 @@ class TestResources(unittest.TestCase):
         anna_srf_resource = self.prj.create_resource("ch_anna-surfacing")
         self.assertEqual(anna_srf_resource.get_last_version(), 0)
         anna_srf_work = anna_srf_resource.checkout()
-        anna_srf_work.add_input("ch_anna-modeling/ABC")
-        self.assertTrue(os.path.exists(os.path.join(anna_srf_work.input_directory, "ch_anna-modeling~ABC/test.abc")))
+        anna_srf_work.add_input("ch_anna-modeling/abc")
+        self.assertTrue(os.path.exists(os.path.join(anna_srf_work.input_directory, "ch_anna-modeling~abc/test.abc")))
 
         anna_srf_work.publish("with input")
         self.assertEqual(anna_srf_resource.get_last_version(), 1)
@@ -406,9 +406,9 @@ class TestResources(unittest.TestCase):
         # checkout the work
         anna_srf_work = anna_srf_resource.checkout()
         # test the input is restored
-        self.assertTrue(os.path.exists(os.path.join(anna_srf_work.input_directory, "ch_anna-modeling~ABC/test.abc")))
+        self.assertTrue(os.path.exists(os.path.join(anna_srf_work.input_directory, "ch_anna-modeling~abc/test.abc")))
 
-        anna_srf_work.remove_input("ch_anna-modeling/ABC")
+        anna_srf_work.remove_input("ch_anna-modeling/abc")
         anna_mdl_work.trash()
         # create a new output
         utils.add_file_to_directory(fu.path_join(anna_srf_work.output_directory, "ld"))
@@ -433,10 +433,9 @@ class TestResources(unittest.TestCase):
     def test_path_to_uri(self):
         self.assertEqual(uri.path_to_uri(self.anna_mdl_work.directory), "anna-mdl")
         self.assertEqual(uri.path_to_uri(self.anna_mdl_v1.directory), "anna-mdl@1")
-        self.assertEqual(uri.path_to_uri
-            ("C:/Users/dddje/PycharmProjects/pulse/tests/data/out/products/test/anna-mdl/V001/abc"),"anna-mdl@1/abc")
-        self.assertEqual(uri.path_to_uri
-            ("C:/Users/dddje/PycharmProjects/pulse/tests/data/out/products/test/anna-mdl/V001/abc/ld"),"anna-mdl@1/abc/ld")
+        v1_dir = os.path.join(utils.sandbox_products_path, test_project_name, "anna-mdl", "V001")
+        self.assertEqual(uri.path_to_uri(os.path.join(v1_dir, "abc")), "anna-mdl@1/abc")
+        self.assertEqual(uri.path_to_uri(os.path.join(v1_dir, "abc", "ld")), "anna-mdl@1/abc/ld")
 
     def test_work_commit(self):
         # test subdirectories are commit, empty or not

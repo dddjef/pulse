@@ -2,6 +2,7 @@ import os
 from pulse.exception import *
 import pulse.config as cfg
 import re
+from pathlib import Path
 
 
 def is_valid(uri):
@@ -71,28 +72,26 @@ def convert_from_dict(uri_dict):
 
 
 def path_to_uri(path):
-    path = os.path.normpath(path)
-    path_list = path.split(os.sep)
+    path = os.path.normpath(os.path.abspath(path))
     mode = None
     uri_dict = {}
 
-    # find the pulse_data_dir to determine pulse root and if it's a product or work context
+    # find the pulse_data_dir to determine pulse root and if it's a product or work context.
+    # Walk from the filesystem root down, so the closest root to the drive wins (same as before).
     pulse_root = ""
-    for item in path_list:
-        if item.endswith(":"):
-            item += "\\"
-        pulse_root = os.path.join(pulse_root, item)
-        if os.path.exists(os.path.join(pulse_root, cfg.pulse_data_dir, "works")):
+    for candidate in reversed([Path(path)] + list(Path(path).parents)):
+        if os.path.exists(os.path.join(candidate, cfg.pulse_data_dir, "works")):
             mode = "work"
-            break
-        if os.path.exists(os.path.join(pulse_root, cfg.pulse_data_dir, "work_products")):
+        elif os.path.exists(os.path.join(candidate, cfg.pulse_data_dir, "work_products")):
             mode = "product"
+        if mode:
+            pulse_root = str(candidate)
             break
     if not mode:
         raise PulseError("can't convert path to uri, no pulse root found : " + path)
 
     # convert pulse path to URI dict
-    pulse_path_split = path[len(pulse_root)+1:].split(os.sep)
+    pulse_path_split = os.path.relpath(path, pulse_root).split(os.sep)
     try:
         split_dir = pulse_path_split[0].split("-")
         uri_dict['entity'] = split_dir[0]

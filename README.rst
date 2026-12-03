@@ -30,7 +30,10 @@ shot_anim_work.publish()
 
 Pulse is just a library, it's up to you to automatize and configure it to your needs.
 You will find a example CLI and a GUI provided with this project
-Pulse library is written in pure python, compatible with 2.7 to 3.7, for Windows and Linux.
+Pulse library is written in pure python, requires Python 3.11+, and is tested on Windows, Linux and macOS.
+
+Run the tests with ``pip install -e . pytest`` then ``pytest``. MySQL and FTP adapter tests need a
+``tests/custom_adapters_config.ini`` file and are skipped otherwise.
 
 Version Control System
 ======================

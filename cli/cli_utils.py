@@ -1,19 +1,11 @@
 import pulse.api as pulse
 import pulse.uri_standards as uri_standards
 import pulse.file_utils as fu
-try:
-    # legacy python 2.7 module
-    from ConfigParser import ConfigParser
-except ModuleNotFoundError:
-    from configparser import ConfigParser as ConfigParser
+from configparser import ConfigParser
 import os
 import json
 import sys
-try:
-    # legacy python 2.7 module
-    import urlparse
-except ModuleNotFoundError:
-    import urllib.parse as urlparse
+import urllib.parse as urlparse
 
 project_data_filename = "project.pipe"
 work_data_filename = "work.pipe"

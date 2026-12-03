@@ -10,10 +10,7 @@ from typing import FrozenSet, List
 import pulse.file_utils as fu
 import shutil
 import time
-try:
-    import importlib.util
-except ImportError:
-    import imp
+import importlib.util
 from pulse.exception import *
 import pulse.config as cfg
 import pulse.uri_standards as uri_standards
@@ -716,7 +713,7 @@ class Work(LocalProduct):
             try:
                 os.remove(self.output_directory)
             # if someone has created a output folder manually, it will raise an error
-            except PermissionError:
+            except (PermissionError, IsADirectoryError):
                 pass
 
         # move work product directory
@@ -1161,7 +1158,7 @@ class Project(PulseDbObject):
                 return []
             path_list = glob.glob(os.path.join(self.commit_product_data_directory, uri_pattern) + ".json")
             file_list = [os.path.basename(x) for x in path_list]
-            return [fu.json_filename_to_uri(filename) for filename in file_list]
+            return sorted(fu.json_filename_to_uri(filename) for filename in file_list)
 
         return self.cnx.db.find_uris(self.name, "PublishedVersion", uri_pattern)
 
@@ -1174,7 +1171,7 @@ class Project(PulseDbObject):
             return []
         path_list = glob.glob(os.path.join(self.work_data_directory, uri_pattern) + ".json")
         file_list = [os.path.basename(x) for x in path_list]
-        return [fu.json_filename_to_uri(filename) for filename in file_list]
+        return sorted(fu.json_filename_to_uri(filename) for filename in file_list)
 
     def purge_unused_local_products(self, unused_days=0, resource_filter=None, dry_mode=False):
         """

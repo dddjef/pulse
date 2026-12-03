@@ -1,15 +1,17 @@
-import mysql.connector as mysql
 import ftplib
 import os
-try:
-    from ConfigParser import ConfigParser
-except ModuleNotFoundError:
-    from configparser import ConfigParser as ConfigParser
+import unittest
+
+_ini_path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "custom_adapters_config.ini")
+if not os.path.exists(_ini_path):
+    raise unittest.SkipTest("custom adapters tests need tests/custom_adapters_config.ini (MySQL and FTP servers)")
+import mysql.connector as mysql
+from configparser import ConfigParser
 
 
 
 ini = ConfigParser()
-ini.read(os.path.join(os.path.dirname(os.path.realpath(__file__)), "custom_adapters_config.ini"))
+ini.read(_ini_path)
 mysql_settings = {
     "username": ini.get('mysql', 'username'),
     'password': ini.get('mysql', 'password'),

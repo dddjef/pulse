@@ -3,7 +3,7 @@ import shutil
 from sys import platform
 import subprocess
 
-test_data_output_path = os.path.join(os.path.dirname(__file__), "data", "out")
+test_data_output_path = os.environ.get("PULSE_TEST_DATA") or os.path.join(os.path.dirname(__file__), "data", "out")
 json_db_path = os.path.join(test_data_output_path, "DB")
 sandbox_work_path = os.path.join(test_data_output_path, "works")
 sandbox_products_path = os.path.join(test_data_output_path, "products")
