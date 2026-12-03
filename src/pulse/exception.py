@@ -57,7 +57,7 @@ class PulseMissingNode(Exception):
         return self._reason
 
 
-class PulseUriError(Exception):
+class PulseUriError(PulseError):
     def __init__(self, reason):
         Exception.__init__(self)
         self._reason = reason

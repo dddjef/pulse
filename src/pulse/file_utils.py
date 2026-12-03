@@ -200,3 +200,18 @@ def get_directory_list(root_directory, excluded_patterns=[]):
             directory_list.append(relative_path.replace(os.sep, "/"))
 
     return directory_list
+
+
+def remove_directory_link(path):
+    """
+    remove a directory link (symlink or windows junction) without touching its target.
+    Raise an OSError if the path is a real directory.
+    """
+    if not os.path.lexists(path):
+        return
+    is_junction = getattr(os.path, "isjunction", lambda p: False)(path)
+    if os.path.islink(path) or is_junction or sys.platform == "win32":
+        # on windows without os.path.isjunction (python < 3.12), os.remove fails on a real directory
+        os.remove(path)
+    else:
+        raise OSError("not a directory link : " + path)

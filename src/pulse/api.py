@@ -160,7 +160,8 @@ class PublishedVersion(PulseDbObject, LocalProduct):
             'comment': "",
             'work_inputs': {},
             'work_directories': [],
-            'product_directories': []
+            'product_directories': [],
+            'products_inputs': {}
         }
         LocalProduct.__init__(self)
         self.directory = self.product_directory
@@ -189,13 +190,66 @@ class PublishedVersion(PulseDbObject, LocalProduct):
     def product_directories(self):
         return self._storage_vars["product_directories"]
 
-    def create(self, files, work_directories, product_directories, comment, work_inputs):
+    @property
+    def products_inputs(self):
+        """
+        inputs of each representation, with frozen versions : {representation: {input name: product uri}}
+        """
+        return self._storage_vars["products_inputs"]
+
+    @property
+    def representations(self):
+        """
+        names of the published representations
+        """
+        return sorted({d.split("/")[1] for d in self.product_directories if d.count("/") == 1})
+
+    def create(self, files, work_directories, product_directories, comment, work_inputs, products_inputs=None):
         self._storage_vars["files"] = files
         self._storage_vars["work_directories"] = work_directories
         self._storage_vars["product_directories"] = product_directories
         self._storage_vars["comment"] = comment
         self._storage_vars["work_inputs"] = work_inputs
+        self._storage_vars["products_inputs"] = products_inputs or {}
         self.db_create()
+
+    def link_representation_inputs(self, representation, resolve_conflict="error"):
+        """
+        rebuild the inputs directory of a local representation : download its inputs if needed (recursively),
+        link them, and register this version as their user.
+        The links are not stored in the repository, they are rebuilt from the database.
+
+        :param representation: representation name
+        :param resolve_conflict: conflict strategy with local works, see download
+        """
+        inputs = self.products_inputs.get(representation, {})
+        if not inputs:
+            return
+        inputs_directory = os.path.join(self.product_directory, representation, cfg.work_input_dir)
+        for input_name, uri in inputs.items():
+            dependency = self.project.get_published_version(uri)
+            dependency_representation = uri_standards.get_representation(uri)
+            if not dependency.is_local(dependency_representation):
+                dependency.download(resolve_conflict, subpath=dependency_representation)
+            if self.project.use_linked_input_directories:
+                link = os.path.join(inputs_directory, uri_standards.uri_to_filename(input_name))
+                if not os.path.lexists(link):
+                    os.makedirs(inputs_directory, exist_ok=True)
+                    fu.make_directory_link(link, os.path.join(dependency.product_directory, dependency_representation))
+            dependency.add_product_user(self.product_directory)
+
+    def _release_representation_inputs(self):
+        """
+        unregister this version as user of its representations inputs
+        """
+        for inputs in self.products_inputs.values():
+            for uri in inputs.values():
+                try:
+                    dependency = self.project.get_published_version(uri)
+                except PulseError:
+                    continue
+                if self.product_directory in dependency.get_product_users():
+                    dependency.remove_product_user(self.product_directory)
 
     def is_local(self, subpath=""):
         """
@@ -218,6 +272,9 @@ class PublishedVersion(PulseDbObject, LocalProduct):
 
         # make all files writable
         fu.lock_directory_content(self.product_directory, lock=False)
+
+        # the inputs of this version are not used by it anymore
+        self._release_representation_inputs()
 
         shutil.rmtree(self.product_directory)
 
@@ -260,10 +317,19 @@ class PublishedVersion(PulseDbObject, LocalProduct):
                 if not os.path.exists(abs_path):
                     os.makedirs(abs_path)
 
-            # download files
-            self.project.cnx.repositories[self.resource.repository].download_product(
-                self.project.name, self.uri, subpath=subpath, destination_folder=destination_folder)
+            # download files. An empty representation has nothing in the repository
+            try:
+                self.project.cnx.repositories[self.resource.repository].download_product(
+                    self.project.name, self.uri, subpath=subpath, destination_folder=destination_folder)
+            except PulseRepositoryError:
+                if not subpath or "/" + subpath not in self.product_directories:
+                    raise
             self.init_local_product_data()
+
+            # rebuild the representations inputs, only in the local cache
+            if destination_folder == os.path.join(self.product_directory, subpath):
+                for representation in ([subpath] if subpath else self.products_inputs):
+                    self.link_representation_inputs(representation, resolve_conflict)
 
         return self.product_directory
 
@@ -345,11 +411,10 @@ class Work(LocalProduct):
 
         uri = inputs[input_name]
 
-        try:
-            product = self.project.get_work(uri)
-        except PulseError:
+        # a local work product matching the uri version, else the published version
+        product = self.project.get_work(uri)
+        if not product:
             product = self.project.get_published_version(uri)
-
         return product
 
     def add_input(self, uri, input_name=None, consider_work_product=False):
@@ -368,7 +433,9 @@ class Work(LocalProduct):
             raise PulseError("malformed uri : " + uri)
 
         if not input_name:
-            input_name = uri
+            input_name = uri_standards.default_input_name(uri)
+        else:
+            uri_standards.check_input_name(input_name)
 
         # abort if input already exists
         inputs = self.get_inputs()
@@ -411,7 +478,8 @@ class Work(LocalProduct):
         if not uri:
             uri = uri_standards.edit(old_uri, {"version": None})
 
-        subpath = uri_standards.convert_to_dict(uri)["subpath"]
+        # the uri subpath is the representation, the link always targets a representation root
+        subpath = uri_standards.get_representation(uri)
         # get the work version if needed
         work = None
         if consider_work_product:
@@ -428,7 +496,7 @@ class Work(LocalProduct):
             else:
                 # if it's a commit version, download it
                 # check there's no conflict with a local product
-                product.download(resolve_conflict, subpath=uri_standards.convert_to_dict(uri)["subpath"])
+                product.download(resolve_conflict, subpath=subpath)
                 if not os.path.exists(os.path.join(product.directory, subpath)):
                     product = None
 
@@ -442,8 +510,7 @@ class Work(LocalProduct):
 
             input_link_directory = os.path.join(self.input_directory, uri_standards.uri_to_filename(input_name))
 
-            if os.path.exists(input_link_directory):
-                os.remove(input_link_directory)
+            fu.remove_directory_link(input_link_directory)
             fu.make_directory_link(input_link_directory, os.path.join(product.product_directory, subpath))
 
         # updated input data entry to disk if needed
@@ -454,6 +521,11 @@ class Work(LocalProduct):
                 json.dump(inputs, write_file, indent=4, sort_keys=True)
 
         product.add_product_user(self.directory)
+
+        # follow the update in the representations using this input
+        for representation, names in self.get_product_inputs().items():
+            if input_name in names:
+                self._link_representation_inputs(representation, names)
 
         return product
 
@@ -480,8 +552,113 @@ class Work(LocalProduct):
 
         # remove linked input directory
         input_directory = os.path.join(self.directory, cfg.work_input_dir, uri_standards.uri_to_filename(input_name))
-        if os.path.exists(input_directory):
-            os.remove(input_directory)
+        fu.remove_directory_link(input_directory)
+
+        # the representations can't use it anymore
+        for representation, names in self.get_product_inputs().items():
+            if input_name in names:
+                self.set_product_inputs(representation, [n for n in names if n != input_name])
+
+    @property
+    def product_inputs_file(self):
+        return os.path.join(self.directory, cfg.product_inputs_filename)
+
+    def get_product_inputs(self):
+        """
+        return the inputs declared for each representation of the work products : {representation: [input names]}
+        """
+        if not os.path.exists(self.product_inputs_file):
+            return {}
+        return fu.read_data(self.product_inputs_file)
+
+    def set_product_inputs(self, representation=cfg.default_representation, inputs=()):
+        """
+        declare which work inputs a representation uses. By default a representation has no input.
+        Pulse links them in {representation}/inputs/, with the same names as in the work inputs, so the
+        relative paths written in the representation files (ie: inputs/tex_ld/diffuse.png) stay valid once
+        published and for its consumers. Pulse never reads the files : the declaration is given by the caller.
+
+        :param representation: representation name, "main" by default
+        :param inputs: list of work input names
+        """
+        uri_standards.check_representation_name(representation)
+        work_inputs = self.get_inputs()
+        for input_name in inputs:
+            if input_name not in work_inputs:
+                raise PulseError("not an input of the work : " + input_name)
+        declarations = self.get_product_inputs()
+        if inputs:
+            declarations[representation] = sorted(set(inputs))
+        else:
+            declarations.pop(representation, None)
+        fu.write_data(self.product_inputs_file, declarations)
+        self._link_representation_inputs(representation, declarations.get(representation, []))
+
+    def _get_input_target(self, input_name):
+        uri = self.get_inputs()[input_name]
+        return os.path.join(self.get_input(input_name).product_directory, uri_standards.get_representation(uri))
+
+    def _link_representation_inputs(self, representation, input_names):
+        """
+        rebuild the links of a representation inputs directory in the work products
+        """
+        inputs_directory = os.path.join(self.product_directory, representation, cfg.work_input_dir)
+        if os.path.isdir(inputs_directory):
+            for name in os.listdir(inputs_directory):
+                fu.remove_directory_link(os.path.join(inputs_directory, name))
+            if not input_names:
+                os.rmdir(inputs_directory)
+                representation_directory = os.path.dirname(inputs_directory)
+                if not os.listdir(representation_directory):
+                    os.rmdir(representation_directory)
+        if not input_names or not self.project.use_linked_input_directories:
+            return
+        os.makedirs(inputs_directory, exist_ok=True)
+        for input_name in input_names:
+            fu.make_directory_link(os.path.join(inputs_directory, uri_standards.uri_to_filename(input_name)),
+                                   self._get_input_target(input_name))
+
+    def link_all_representation_inputs(self):
+        for representation, names in self.get_product_inputs().items():
+            self._link_representation_inputs(representation, names)
+
+    def _get_product_files(self):
+        """
+        return the work products files, without the representations inputs links : {relative path: {checksum}}
+        """
+        files = {}
+        if not os.path.isdir(self.product_directory):
+            return files
+        for root, dirs, filenames in os.walk(self.product_directory, topdown=True):
+            if os.path.normpath(os.path.dirname(root)) == os.path.normpath(self.product_directory):
+                dirs[:] = [d for d in dirs if d != cfg.work_input_dir]
+            for filename in filenames:
+                filepath = os.path.join(root, filename)
+                relative_path = filepath[len(self.product_directory):].replace(os.sep, "/")
+                files[relative_path] = {"checksum": fu.md5(filepath)}
+        return files
+
+    def _get_product_directories(self):
+        return [d for d in fu.get_directory_list(self.product_directory)
+                if not (len(d.split("/")) > 2 and d.split("/")[2] == cfg.work_input_dir)]
+
+    def get_representations(self):
+        """
+        return the representations of the work products holding files.
+        Raise a PulseError if a file is directly in the products directory, or a representation name is invalid.
+        """
+        representations = []
+        if not os.path.isdir(self.product_directory):
+            return representations
+        files = self._get_product_files()
+        for name in sorted(os.listdir(self.product_directory)):
+            if not os.path.isdir(os.path.join(self.product_directory, name)):
+                raise PulseError("products must be in a representation directory (ie: output/"
+                                 + cfg.default_representation + "/), found : " + name)
+            uri_standards.check_representation_name(name)
+            if any(path.startswith("/" + name + "/") for path in files):
+                representations.append(name)
+        return representations
 
     def write(self):
         """
@@ -556,6 +733,15 @@ class Work(LocalProduct):
         if not self.status():
             raise PulseError("no file change to commit")
 
+        # check the products structure : only representations directories
+        representations = self.get_representations()
+        declarations = self.get_product_inputs()
+        work_inputs = self.get_inputs()
+        products_inputs = {
+            representation: {name: work_inputs[name] for name in names}
+            for representation, names in declarations.items() if representation in representations
+        }
+
         # check all inputs are registered
         for input_name, input_uri in self.get_inputs().items():
             try:
@@ -571,7 +757,7 @@ class Work(LocalProduct):
         try:
             # upload work files and products to the repository
             work_files = fu.get_file_list(self.directory, [cfg.work_output_dir, cfg.work_input_dir])
-            product_files = fu.get_file_list(self.product_directory)
+            product_files = self._get_product_files()
             self.project.cnx.repositories[self.resource.repository].upload_resource_commit(
                 self.project.name,
                 published_version.uri,
@@ -585,9 +771,10 @@ class Work(LocalProduct):
             published_version.create(
                 files=self._get_work_files(),
                 work_directories=fu.get_directory_list(self.directory, [cfg.work_output_dir, cfg.work_input_dir]),
-                product_directories=fu.get_directory_list(self.product_directory),
+                product_directories=self._get_product_directories(),
                 comment=comment,
-                work_inputs=self.get_inputs()
+                work_inputs=work_inputs,
+                products_inputs=products_inputs
             )
         finally:
             self.project.cnx.db.delete(self.project.name, "PendingVersion", published_version.uri)
@@ -605,6 +792,20 @@ class Work(LocalProduct):
                 self.restore_template_products()
             except PulseDatabaseMissingObject:
                 pass
+
+        # the next version keeps the representations inputs declarations
+        self.link_all_representation_inputs()
+
+        # the published version keeps the links of its published representations only
+        for representation in declarations:
+            if representation not in products_inputs:
+                inputs_directory = os.path.join(published_version.product_directory, representation, cfg.work_input_dir)
+                if os.path.isdir(inputs_directory):
+                    for name in os.listdir(inputs_directory):
+                        fu.remove_directory_link(os.path.join(inputs_directory, name))
+                    fu.remove_empty_parents_directory(inputs_directory, [published_version.product_directory])
+        for representation in products_inputs:
+            published_version.link_representation_inputs(representation)
 
         published_version.init_local_product_data()
         return published_version
@@ -767,12 +968,8 @@ class Work(LocalProduct):
             fu.read_data(self.data_file)["work_files"]
         )
 
-        products_directory = self.resource.get_products_directory(self.version)
-        for root, subdirectories, files in os.walk(products_directory):
-            for f in files:
-                filepath = os.path.join(root, f)
-                relative_path = filepath[len(products_directory):]
-                diff["product-" + relative_path] = "added"
+        for relative_path in self._get_product_files():
+            diff["product-" + relative_path] = "added"
         return diff
 
 
@@ -1003,6 +1200,7 @@ class Resource(PulseDbObject):
         # download requested input products if needed
         for input_name, input_uri in work.get_inputs().items():
             work.update_input(input_name, uri=input_uri, resolve_conflict=resolve_conflict)
+        work.link_all_representation_inputs()
 
         return work
 
@@ -1232,17 +1430,24 @@ class Project(PulseDbObject):
         :return: purge products list
         """
         purged_products = []
-        for uri in self.list_published_versions(local_only=True):
-            if resource_filter:
-                if not uri.startswith(resource_filter.uri):
+        # removing a version can free the versions it used : repeat until nothing is purged
+        while True:
+            purged_this_pass = []
+            for uri in self.list_published_versions(local_only=True):
+                if uri in purged_products:
                     continue
+                if resource_filter:
+                    if not uri.startswith(resource_filter.uri):
+                        continue
 
-            product = self.get_published_version(uri)
-            if product.get_unused_time() > (unused_days*86400):
-                purged_products.append(product.uri)
-                if not dry_mode:
-                    product.remove_from_local_products()
-        return purged_products
+                product = self.get_published_version(uri)
+                if product.get_unused_time() > (unused_days*86400):
+                    purged_this_pass.append(product.uri)
+                    if not dry_mode:
+                        product.remove_from_local_products()
+            purged_products += purged_this_pass
+            if not purged_this_pass or dry_mode:
+                return purged_products
 
     @property
     def work_directory(self):

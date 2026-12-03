@@ -20,35 +20,34 @@ class PulseDatabase:
         ]
     }
 
+    # one table per entity type (the API class name), the uri is the primary key.
+    # LONGTEXT columns hold json data.
     project_tables = {
         'Config': [
             "work_user_root VARCHAR(255)",
             "product_user_root VARCHAR(255)",
             "default_repository VARCHAR(255)",
-            "version_padding SMALLINT",
-            "version_prefix VARCHAR(255)"
-        ],
-        'Commit': [
-            "version INT",
-            "products LONGTEXT",
-            "files LONGTEXT",
-            "comment VARCHAR(255)",
-            "products_inputs LONGTEXT"
+            "use_linked_output_directory BOOLEAN",
+            "use_linked_input_directories BOOLEAN"
         ],
         'Resource': [
             "lock_state BOOLEAN",
             "lock_user VARCHAR(255)",
-            "resource_type VARCHAR(255)",
-            "entity VARCHAR(255)",
             "repository VARCHAR(255)",
+            "resource_template VARCHAR(255)",
             "metas LONGTEXT"
+        ],
+        'PublishedVersion': [
+            "version INT",
+            "files LONGTEXT",
+            "comment VARCHAR(255)",
+            "work_inputs LONGTEXT",
+            "work_directories LONGTEXT",
+            "product_directories LONGTEXT",
+            "products_inputs LONGTEXT"
         ],
         'PendingVersion': [
             "user VARCHAR(255)"
-        ],
-        'CommitProduct': [
-            "product_type VARCHAR(255)",
-            "products_inputs LONGTEXT"
         ]
     }
     adapter_version = '0.0.1'

@@ -65,7 +65,7 @@ class TestProjectSettings(unittest.TestCase):
         surf_resource = prj.create_resource("ch_anna-surfacing")
         surf_work = surf_resource.checkout()
         # require this product
-        surf_work.add_input(anna_model_v1.uri)
+        surf_work.add_input(anna_model_v1.uri + "/abc")
         # test the product location
         self.assertTrue(os.path.exists(os.path.join(
             utils.test_data_output_path,
@@ -112,7 +112,7 @@ class TestProjectSettings(unittest.TestCase):
         surf_resource = prj.create_resource("ch_anna-surfacing")
         surf_work = surf_resource.checkout()
         # require this product
-        surf_work.add_input(anna_mdl_v1.uri)
+        surf_work.add_input(anna_mdl_v1.uri + "/abc")
         # test the product location
         self.assertFalse(os.path.exists(work.input_directory))
         surf_work.publish()
@@ -205,7 +205,7 @@ class TestResources(unittest.TestCase):
         # test product currently in use can't be purged
         self.anna_surf = self.prj.create_resource("anna-surfacing")
         self.anna_surf_work = self.anna_surf.checkout()
-        self.anna_surf_work.add_input(self.anna_mdl_v1.uri)
+        self.anna_surf_work.add_input(self.anna_mdl_v1.uri + "/abc")
         # self.assertEqual(self.prj.purge_unused_local_products(dry_mode=True), [])
 
         # test the normal mode
@@ -313,15 +313,15 @@ class TestResources(unittest.TestCase):
         template = self.prj.create_template("shapes")
         template_work = template.checkout()
         utils.add_file_to_directory(template_work.directory)
-        utils.add_file_to_directory(template_work.output_directory, "test.abc")
-        os.makedirs(template_work.output_directory + "/empty_directory")
+        utils.add_file_to_directory(os.path.join(template_work.output_directory, "main"), "test.abc")
+        os.makedirs(template_work.output_directory + "/main/empty_directory")
         template_work.publish()
 
         # by default checkout restore product data
         resource = self.prj.create_resource("joe-shapes")
         work = resource.checkout()
-        self.assertTrue(os.path.exists(work.output_directory + "/test.abc"))
-        self.assertTrue(os.path.exists(work.output_directory + "/empty_directory"))
+        self.assertTrue(os.path.exists(work.output_directory + "/main/test.abc"))
+        self.assertTrue(os.path.exists(work.output_directory + "/main/empty_directory"))
 
     def test_check_out_from_another_resource(self):
         shader_work_file = "shader_work_file.ma"
@@ -355,7 +355,8 @@ class TestResources(unittest.TestCase):
         self.prj.purge_unused_local_products()
         self.assertFalse(os.path.exists(anna_surf_textures_path))
         rig_v01 = anna_rig_resource.get_commit(1)
-        self.assertTrue('ch_anna-surfacing@1/textures' in rig_v01.work_inputs)
+        # the input name has no version, its uri is frozen
+        self.assertEqual(rig_v01.work_inputs, {'ch_anna-surfacing/textures': 'ch_anna-surfacing@1/textures'})
         anna_rig_resource.checkout()
         self.assertTrue(os.path.exists(anna_surf_textures_path))
 
@@ -442,7 +443,7 @@ class TestResources(unittest.TestCase):
         subdirectory_name = "subdirectory_test"
         work_subdir_path = os.path.join(self.anna_mdl_work.directory, subdirectory_name)
         os.makedirs(work_subdir_path)
-        open(work_subdir_path + "\\subdir_file.txt", 'a').close()
+        open(os.path.join(work_subdir_path, "subdir_file.txt"), 'a').close()
         subdirectory_name = "empty_subdirectory"
         work_subdir_empty_path = os.path.join(self.anna_mdl_work.directory, subdirectory_name)
         os.makedirs(work_subdir_empty_path)
@@ -450,12 +451,13 @@ class TestResources(unittest.TestCase):
         self.anna_mdl_work.trash()
         self.assertFalse(os.path.exists(self.anna_mdl_work.directory))
         mdl_work = self.anna_mdl.checkout()
-        self.assertTrue(os.path.exists(work_subdir_path + "\\subdir_file.txt"))
+        self.assertTrue(os.path.exists(os.path.join(work_subdir_path, "subdir_file.txt")))
         self.assertTrue(os.path.exists(work_subdir_empty_path))
 
         # test a commit using a uncommit input product will fail
         anna_surf_resource = self.prj.create_resource("ch_anna-surfacing")
         anna_surf_work = anna_surf_resource.checkout()
+        utils.add_file_to_directory(os.path.join(mdl_work.output_directory, "main"), "mdl.abc")
         anna_surf_work.add_input("anna-mdl", consider_work_product=True)
         with self.assertRaises(PulseError):
             anna_surf_work.publish()
@@ -685,7 +687,7 @@ class TestResources(unittest.TestCase):
         high_geo_directory = os.path.join(self.anna_mdl_work.output_directory, "high_geo")
         utils.add_file_to_directory(high_geo_directory, "hi.abc")
         anna_rig_work.add_input("anna-mdl/high_geo", consider_work_product=True)
-        self.assertTrue(os.path.exists(os.path.join(anna_rig_work.directory, "input", "anna-mdl~high_geo", "hi.abc")))
+        self.assertTrue(os.path.exists(os.path.join(anna_rig_work.directory, cfg.work_input_dir, "anna-mdl~high_geo", "hi.abc")))
 
     def test_work_add_input_with_custom_name(self):
         anna_rig_resource = self.prj.create_resource("anna-rigging")

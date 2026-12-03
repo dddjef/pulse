@@ -70,6 +70,31 @@ So when a user checkout a resource, all the needed inputs will be downloaded in 
 Dependencies tracking also helps to purged unused resources. Pulse have utilities for this based on the unused time.
 
 
+Products, representations and inputs
+====================================
+A work publishes products in its ``output`` directory. A version products directory only contains
+**representations** : one directory per representation (``main`` by default, ``ld``, ``hd``, ``abc``...).
+A file directly in ``output`` is refused at publish.
+
+A product uri targets a representation : ``anna-rig@3/ld``. Without representation, ``main`` is used.
+Without version, the last one is used. An input links ``{work}/inputs/{input name}`` to the root of the
+representation, and the default input name has no version (``anna-rig/ld``, directory ``anna-rig~ld``),
+so the paths written in files stay valid when the input is updated.
+
+Each representation can declare which work inputs it uses (none by default) ::
+
+    work.add_input("anna-tex/ld", input_name="tex_ld")
+    work.set_product_inputs("ld", ["tex_ld"])   # links output/ld/inputs/tex_ld
+    work.publish()
+
+The representation is then a self-contained unit : its files and an ``inputs`` directory with the same
+names as in the work. A file referencing ``inputs/tex_ld/diffuse.png`` relatively to itself stays valid
+in the work, once published, and for its consumers, as long as the DCC exports it without remapping the
+paths (ie: Blender ``save_as_mainfile(copy=True, relative_remap=False)``). The links are not stored in
+the repository : they are rebuilt from the database on download, and the inputs are downloaded
+transitively. Pulse never reads the files content : the declaration is given by the caller, typically a
+pipeline publisher which reads the paths with the DCC API.
+
 Repositories
 ============
 Each Pulse Resource is linked to a repository, and your project can contain many repositories, even from different type :
