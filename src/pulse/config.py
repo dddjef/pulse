@@ -11,5 +11,8 @@ input_data_filename = "input_data.json"
 product_inputs_filename = "product_inputs.json"
 # a version product directory only contains representation directories
 default_representation = "main"
-# name reserved for inputs directories, in works and in representations
-reserved_names = (work_input_dir,)
+# the work is the "work" representation of a version : the one checked out by default.
+# It's stored apart in the repository, and can be used as an input like any representation.
+work_representation = "work"
+# names reserved for inputs directories and for representations directories in products
+reserved_names = (work_input_dir, work_representation)

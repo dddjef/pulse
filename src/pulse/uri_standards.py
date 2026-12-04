@@ -135,8 +135,26 @@ def get_representation(uri):
     subpath = convert_to_dict(uri)["subpath"].strip("/")
     if not subpath:
         return cfg.default_representation
-    check_representation_name(subpath)
+    if subpath != cfg.work_representation:
+        check_representation_name(subpath)
     return subpath
+
+
+def get_explicit_representation(uri):
+    """
+    return the representation written in the uri, None if the uri has no subpath
+    """
+    if not convert_to_dict(uri)["subpath"].strip("/"):
+        return None
+    return get_representation(uri)
+
+
+def get_resource_uri(uri):
+    """
+    return the resource part of an uri, ie : anna-rig@3/ld -> anna-rig
+    """
+    uri_dict = convert_to_dict(uri)
+    return convert_from_dict({"entity": uri_dict["entity"], "resource_type": uri_dict["resource_type"]})
 
 
 def check_representation_name(name):
@@ -146,7 +164,7 @@ def check_representation_name(name):
     if not name or "/" in name or "\\" in name or name in (".", ".."):
         raise PulseUriError("invalid name : " + str(name))
     if name in cfg.reserved_names:
-        raise PulseUriError("reserved name : " + name)
+        raise PulseUriError("reserved name : " + name + " (" + ", ".join(cfg.reserved_names) + ")")
 
 
 def default_input_name(uri):
@@ -171,5 +189,5 @@ def check_input_name(name):
     """
     raise a PulseUriError if the name can't be used as an input name (a "/" is allowed, see uri_to_filename)
     """
-    if not name or "\\" in name or name in cfg.reserved_names or ".." in name.split("/"):
+    if not name or "\\" in name or name == cfg.work_input_dir or ".." in name.split("/"):
         raise PulseUriError("invalid input name : " + str(name))

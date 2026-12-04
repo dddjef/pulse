@@ -95,6 +95,22 @@ the repository : they are rebuilt from the database on download, and the inputs 
 transitively. Pulse never reads the files content : the declaration is given by the caller, typically a
 pipeline publisher which reads the paths with the DCC API.
 
+The work representation
+=======================
+The work is the ``work`` representation of a version : the one checked out by default, as an editable
+copy in the user sandbox. ``work`` and ``inputs`` are reserved names for representations.
+
+A published work can be an input like any representation (``anna-rig@3/work``) : it's downloaded read only
+in the local cache, with its own inputs rebuilt transitively, so the paths written in its files stay valid.
+With ``consider_work_product=True``, the input can link a local unpublished work instead.
+
+"Last" is resolved per representation : ``sh010-lighting/main`` is the last version containing ``main``.
+
+A master and its shots : each shot work takes the master work as input (``seq010-master/work``), so each
+shot version records in its work inputs the master version it comes from. A pipeline tool can update the
+shots from its own sandbox (``Project.set_local_roots``), producing each shot representations from the shot
+work.
+
 Repositories
 ============
 Each Pulse Resource is linked to a repository, and your project can contain many repositories, even from different type :

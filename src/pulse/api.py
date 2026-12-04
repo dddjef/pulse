@@ -22,6 +22,16 @@ import json
 import subprocess
 
 
+def get_representation_path(product, representation):
+    """
+    return the directory of a representation of a product.
+    The work representation of a local Work is the work directory itself.
+    """
+    if representation == cfg.work_representation and isinstance(product, Work):
+        return product.directory
+    return os.path.join(product.product_directory, representation)
+
+
 class PulseDbObject:
     """
         abstract class for all objects which need to save persistent data
@@ -200,9 +210,18 @@ class PublishedVersion(PulseDbObject, LocalProduct):
     @property
     def representations(self):
         """
-        names of the published representations
+        names of the published representations, the work included
         """
-        return sorted({d.split("/")[1] for d in self.product_directories if d.count("/") == 1})
+        products = {d.split("/")[1] for d in self.product_directories if d.count("/") == 1}
+        return sorted(products | {cfg.work_representation})
+
+    def get_representation_inputs(self, representation):
+        """
+        return the frozen inputs of a representation : {input name: uri}
+        """
+        if representation == cfg.work_representation:
+            return self.work_inputs
+        return self.products_inputs.get(representation, {})
 
     def create(self, files, work_directories, product_directories, comment, work_inputs, products_inputs=None):
         self._storage_vars["files"] = files
@@ -222,7 +241,7 @@ class PublishedVersion(PulseDbObject, LocalProduct):
         :param representation: representation name
         :param resolve_conflict: conflict strategy with local works, see download
         """
-        inputs = self.products_inputs.get(representation, {})
+        inputs = self.get_representation_inputs(representation)
         if not inputs:
             return
         inputs_directory = os.path.join(self.product_directory, representation, cfg.work_input_dir)
@@ -242,7 +261,7 @@ class PublishedVersion(PulseDbObject, LocalProduct):
         """
         unregister this version as user of its representations inputs
         """
-        for inputs in self.products_inputs.values():
+        for inputs in [self.work_inputs] + list(self.products_inputs.values()):
             for uri in inputs.values():
                 try:
                     dependency = self.project.get_published_version(uri)
@@ -250,6 +269,21 @@ class PublishedVersion(PulseDbObject, LocalProduct):
                     continue
                 if self.product_directory in dependency.get_product_users():
                     dependency.remove_product_user(self.product_directory)
+
+    def _download_work(self, resolve_conflict):
+        """
+        download the work representation to the local cache, read only, with its inputs
+        """
+        work_directory = os.path.join(self.product_directory, cfg.work_representation)
+        if self.project.resolve_local_product_conflict(self.uri, resolve_conflict):
+            os.makedirs(work_directory, exist_ok=True)
+            for rel_dir in self.work_directories:
+                os.makedirs(os.path.normpath(os.path.join(work_directory, rel_dir[1:])), exist_ok=True)
+            self.project.cnx.repositories[self.resource.repository].download_work(
+                self.project.name, self.uri, work_directory)
+            self.init_local_product_data()
+            self.link_representation_inputs(cfg.work_representation, resolve_conflict)
+        return self.product_directory
 
     def is_local(self, subpath=""):
         """
@@ -302,6 +336,9 @@ class PublishedVersion(PulseDbObject, LocalProduct):
         # remove leading slash in subpath
         if subpath.startswith("/"):
             subpath = subpath[1:]
+
+        if subpath == cfg.work_representation and not destination_folder:
+            return self._download_work(resolve_conflict)
 
         if not destination_folder:
             destination_folder = os.path.join(self.product_directory, subpath)
@@ -485,20 +522,24 @@ class Work(LocalProduct):
         if consider_work_product:
             # check there is a work wih a valid subpath
             work_node = self.project.get_work(uri)
-            if work_node and os.path.exists(os.path.join(work_node.product_directory, subpath)):
+            if work_node and os.path.exists(get_representation_path(work_node, subpath)):
                 work = work_node
 
-        # get the published product, and compare to work product version to get the last one
-        product = self.project.get_published_version(uri)
-        if product:
-            if work and product.version < work.version:
-                product = work
-            else:
-                # if it's a commit version, download it
-                # check there's no conflict with a local product
-                product.download(resolve_conflict, subpath=subpath)
-                if not os.path.exists(os.path.join(product.directory, subpath)):
-                    product = None
+        # get the published product containing the representation, and compare to work product version
+        try:
+            product = self.project.get_published_version(uri.split("/", 1)[0] + "/" + subpath)
+        except PulseMissingNode:
+            if not work:
+                raise
+            product = None
+        if work and (not product or product.version < work.version):
+            product = work
+        elif product:
+            # if it's a commit version, download it
+            # check there's no conflict with a local product
+            product.download(resolve_conflict, subpath=subpath)
+            if not os.path.exists(get_representation_path(product, subpath)):
+                product = None
 
         if not product:
             raise PulseMissingNode("No product found for :" + uri)
@@ -511,7 +552,7 @@ class Work(LocalProduct):
             input_link_directory = os.path.join(self.input_directory, uri_standards.uri_to_filename(input_name))
 
             fu.remove_directory_link(input_link_directory)
-            fu.make_directory_link(input_link_directory, os.path.join(product.product_directory, subpath))
+            fu.make_directory_link(input_link_directory, get_representation_path(product, subpath))
 
         # updated input data entry to disk if needed
         new_uri = product.uri + "/" + subpath
@@ -596,7 +637,7 @@ class Work(LocalProduct):
 
     def _get_input_target(self, input_name):
         uri = self.get_inputs()[input_name]
-        return os.path.join(self.get_input(input_name).product_directory, uri_standards.get_representation(uri))
+        return get_representation_path(self.get_input(input_name), uri_standards.get_representation(uri))
 
     def _link_representation_inputs(self, representation, input_names):
         """
@@ -1017,12 +1058,18 @@ class Resource(PulseDbObject):
             versions.append(int(uri_dict["version"]))
         return sorted(versions)
 
-    def get_last_version(self):
+    def get_last_version(self, representation=None):
         """
-        return the last published version number, 0 if nothing is published
+        return the last published version number, 0 if nothing is published.
+        If a representation is given, return the last version containing it.
         """
         versions = self.list_versions()
-        return versions[-1] if versions else 0
+        if not representation or representation == cfg.work_representation:
+            return versions[-1] if versions else 0
+        for version in reversed(versions):
+            if representation in self.get_commit(version).representations:
+                return version
+        return 0
 
     @property
     def resource_type(self):
@@ -1370,19 +1417,20 @@ class Project(PulseDbObject):
     def get_published_version(self, uri_string):
         """
         return the resource version corresponding of the given uri
-        @last or no version return the last version
+        @last or no version return the last version, containing the representation if the uri gives one
         raise a PulseError if the uri is not found in the project
         :param uri_string: a pulse product uri
         :return: PublishedVersion
         """
 
+        representation = uri_standards.get_explicit_representation(uri_string)
         uri_string = uri_string.split("/", 1)[0]
         uri_dict = uri_standards.convert_to_dict(uri_string)
         resource = Resource(self, uri_dict['entity'], uri_dict['resource_type'])
         resource.db_read()
 
         if not uri_dict['version'] or uri_dict['version'] == "last":
-            last_version = resource.get_last_version()
+            last_version = resource.get_last_version(representation)
             if not last_version:
                 raise PulseMissingNode("No published version found for :" + uri_string)
             return resource.get_commit(last_version)
