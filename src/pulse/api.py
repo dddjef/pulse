@@ -132,6 +132,15 @@ class LocalProduct:
         """
         return fu.json_list_get(self.pulse_product_data_file)
 
+    def remove_missing_users(self):
+        """
+        unregister the users which don't exist anymore on disk (ie: a work area deleted by hand instead of being
+        trashed), so they don't keep the product in the cache forever
+        """
+        for user in self.get_product_users():
+            if not os.path.exists(user):
+                self.remove_product_user(user)
+
     def get_unused_time(self):
         """
         return the time since the local product has not been used by any resource or product.
@@ -314,7 +323,7 @@ class PublishedVersion(PulseDbObject, LocalProduct):
 
         # remove also the version directory if it's empty now
         version_dir = os.path.dirname(self.product_directory)
-        if os.listdir(version_dir) == [cfg.pulse_filename]:
+        if os.listdir(version_dir) in ([], [cfg.pulse_filename]):
             shutil.rmtree(version_dir)
             parent_dir = os.path.dirname(version_dir)
             if not os.listdir(parent_dir):
@@ -417,7 +426,7 @@ class WorkArea(LocalProduct):
     def _get_work_files(self):
         files_dict = {}
         excluded_path = [cfg.work_output_dir, cfg.work_input_dir]
-        for root, dirs, files in os.walk(self.directory, topdown=True):
+        for root, dirs, files in fu.walk(self.directory):
             dirs[:] = [d for d in dirs if d not in excluded_path]
             for f in files:
                 filepath = os.path.join(root, f)
@@ -474,6 +483,11 @@ class WorkArea(LocalProduct):
             input_name = uri_standards.default_input_name(uri)
         else:
             uri_standards.check_input_name(input_name)
+        # two inputs can't share a directory : "a/b" and "a~b", or names differing only by case
+        input_directory_name = uri_standards.uri_to_filename(input_name).lower()
+        for existing in self.get_inputs():
+            if existing != input_name and uri_standards.uri_to_filename(existing).lower() == input_directory_name:
+                raise PulseError("input name " + input_name + " collides with the input " + existing)
 
         # abort if input already exists
         inputs = self.get_inputs()
@@ -647,6 +661,9 @@ class WorkArea(LocalProduct):
         :return: the product directory
         """
         uri_standards.check_product_name(product)
+        for existing in self.get_products(include_empty=True):
+            if existing != product and existing.lower() == product.lower():
+                raise PulseError("product " + product + " collides with the product " + existing)
         directory = self.get_product_path(product)
         os.makedirs(directory, exist_ok=True)
         if inputs is not None:
@@ -706,7 +723,7 @@ class WorkArea(LocalProduct):
         files = {}
         if not os.path.isdir(self.product_directory):
             return files
-        for root, dirs, filenames in os.walk(self.product_directory, topdown=True):
+        for root, dirs, filenames in fu.walk(self.product_directory):
             if os.path.normpath(os.path.dirname(root)) == os.path.normpath(self.product_directory):
                 dirs[:] = [d for d in dirs if d != cfg.work_input_dir]
             for filename in filenames:
@@ -736,6 +753,8 @@ class WorkArea(LocalProduct):
                 raise PulseError("products must be in a product directory (ie: output/"
                                  + cfg.default_product + "/), found : " + name)
             uri_standards.check_product_name(name)
+            if name.lower() in [n.lower() for n in product_names]:
+                raise PulseError("products names can't differ only by case : " + name)
             if include_empty or any(path.startswith("/" + name + "/") for path in files):
                 product_names.append(name)
         return product_names
@@ -1528,6 +1547,8 @@ class Project(PulseDbObject):
                         continue
 
                 product = self.get_published_version(uri)
+                if not dry_mode:
+                    product.remove_missing_users()
                 if product.get_unused_time() > (unused_days*86400):
                     purged_this_pass.append(product.uri)
                     if not dry_mode:

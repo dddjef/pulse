@@ -39,7 +39,7 @@ def get_directory_content(directory, ignore_list=None):
         ignore_list = [p.replace(os.sep, '/') for p in ignore_list]
     else:
         ignore_list = []
-    for root, dirs, files in os.walk(directory, topdown=True):
+    for root, dirs, files in walk(directory):
         dirs[:] = [d for d in dirs if os.path.join(root, d).replace(os.sep, '/') not in ignore_list]
         for f in files:
             filepath = os.path.join(root, f)
@@ -166,7 +166,7 @@ def make_directory_link(source, destination):
 
 
 def lock_directory_content(directory, lock=True):
-    for root, directories, files in os.walk(directory):
+    for root, directories, files in walk(directory):
         for f in files:
             if lock:
                 os.chmod(os.path.join(root, f), S_IREAD | S_IRGRP | S_IROTH)
@@ -176,7 +176,7 @@ def lock_directory_content(directory, lock=True):
 
 def get_file_list(root_directory, excluded_patterns=[]):
     files_dict = {}
-    for root, dirs, files in os.walk(root_directory, topdown=True):
+    for root, dirs, files in walk(root_directory):
         dirs[:] = [d for d in dirs if d not in excluded_patterns]
         for f in files:
             filepath = os.path.join(root, f)
@@ -192,7 +192,7 @@ def path_join(a, *args):
 
 def get_directory_list(root_directory, excluded_patterns=[]):
     directory_list = []
-    for root, dirs, files in os.walk(root_directory, topdown=True):
+    for root, dirs, files in walk(root_directory):
         dirs[:] = [d for d in dirs if d not in excluded_patterns]
         for d in dirs:
             dir_path = os.path.join(root, d)
@@ -215,3 +215,32 @@ def remove_directory_link(path):
         os.remove(path)
     else:
         raise OSError("not a directory link : " + path)
+
+
+def is_directory_link(path):
+    """
+    return True if the path is a directory link : a symlink, or a windows junction.
+    On windows before python 3.12, os.walk doesn't detect junctions and walks through them.
+    """
+    if os.path.islink(path):
+        return True
+    is_junction = getattr(os.path, "isjunction", None)
+    if is_junction:
+        return is_junction(path)
+    if sys.platform == "win32":
+        try:
+            os.readlink(path)
+            return True
+        except (OSError, ValueError):
+            return False
+    return False
+
+
+def walk(directory):
+    """
+    os.walk, top down, without walking through directory links (symlinks, windows junctions) :
+    a product inputs link must never be listed, locked or unlocked as part of the product
+    """
+    for root, dirs, files in os.walk(directory, topdown=True):
+        dirs[:] = [d for d in dirs if not is_directory_link(os.path.join(root, d))]
+        yield root, dirs, files
