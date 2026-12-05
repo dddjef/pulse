@@ -28,7 +28,7 @@ def failure_message(message):
     #sys.exit()
 
 
-def get_work(path, project=None):
+def get_work_area(path, project=None):
     if not project:
         project = pulse.get_project_from_path(path)
     uri = pulse.uri_standards.path_to_uri(path)
@@ -37,7 +37,7 @@ def get_work(path, project=None):
         failure_message("Not in a work folder. Can't find " + work_data_filepath)
     with open(work_data_filepath, "r") as read_file:
         work_data = json.load(read_file)
-    return project.get_resource(work_data['entity'], work_data['resource_type']).get_work()
+    return project.get_resource(work_data['entity'], work_data['resource_type']).get_work_area()
 
 
 def get_mysql_connection(adapter, url):
@@ -105,7 +105,7 @@ def create_template(args):
 
 
 def create_output(args):
-    work = get_work(os.getcwd())
+    work = get_work_area(os.getcwd())
     product = work.create_product(args.type)
     print('product created in "' + os.path.normpath(os.path.expandvars(product.directory)) + '"')
 
@@ -116,7 +116,7 @@ def add_input(args):
     if not product:
         print('no product found for ' + args.uri)
         return
-    work = get_work(os.getcwd(), project)
+    work = get_work_area(os.getcwd(), project)
     work.add_input(product)
     print('product registered "' + args.uri + '"')
 
@@ -147,13 +147,13 @@ def trash_resource(args):
     project = pulse.get_project_from_path(os.getcwd())
     dict_uri = uri_standards.convert_to_dict(args.uri)
     resource = project.get_resource(dict_uri['entity'], dict_uri['resource_type'])
-    resource.get_work().trash()
+    resource.get_work_area().trash()
     project.purge_unused_user_products(resource_filter=resource)
     print('resource trashed "' + resource.uri + '"')
 
 
 def commit(args, path=os.getcwd()):
-    work = get_work(path)
+    work = get_work_area(path)
     try:
         commit_obj = work.publish(comment=args.comment)
         # cli creates creates empty products directory for the new version after the commit
@@ -165,7 +165,7 @@ def commit(args, path=os.getcwd()):
 
 
 def status(args):
-    work = get_work(os.getcwd())
+    work = get_work_area(os.getcwd())
     diffs = work.status()
     if not diffs:
         print('no local changes detected')
@@ -175,13 +175,13 @@ def status(args):
 
 
 def lock(args):
-    resource = get_work(os.getcwd()).resource
+    resource = get_work_area(os.getcwd()).resource
     resource.set_lock(state=True, steal=True)
     print('resource locked "' + str(resource.uri) + '"')
 
 
 def unlock(args):
-    resource = get_work(os.getcwd()).resource
+    resource = get_work_area(os.getcwd()).resource
     resource.set_lock(state=False, steal=True)
     print('resource unlocked "' + str(resource.uri) + '"')
 
@@ -190,7 +190,7 @@ def revert(args):
     project = pulse.get_project_from_path(os.getcwd())
     dict_uri = uri_standards.convert_to_dict(args.uri)
     resource = project.get_resource(dict_uri['entity'], dict_uri['resource_type'])
-    work = resource.get_work()
+    work = resource.get_work_area()
     work.revert()
     print("work reverted")
 
@@ -199,7 +199,7 @@ def update(args):
     project = pulse.get_project_from_path(os.getcwd())
     dict_uri = uri_standards.convert_to_dict(args.uri)
     resource = project.get_resource(dict_uri['entity'], dict_uri['resource_type'])
-    work = resource.get_work()
+    work = resource.get_work_area()
     try:
         work.update()
         print("work updated to version: " + str(work.version))

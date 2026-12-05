@@ -458,7 +458,7 @@ class TestResources(unittest.TestCase):
         anna_surf_resource = self.prj.create_resource("ch_anna-surfacing")
         anna_surf_work = anna_surf_resource.checkout()
         utils.add_file_to_directory(os.path.join(mdl_work.output_directory, "main"), "mdl.abc")
-        anna_surf_work.add_input("anna-mdl", consider_work_product=True)
+        anna_surf_work.add_input("anna-mdl", consider_work_area=True)
         with self.assertRaises(PulseError):
             anna_surf_work.publish()
 
@@ -632,11 +632,11 @@ class TestResources(unittest.TestCase):
     def test_project_list_works(self):
         anna_rig_resource = self.prj.create_resource("anna-rigging")
         anna_rig_resource.checkout()
-        self.assertEqual(self.prj.list_works(), ['anna-mdl', 'anna-rigging'])
+        self.assertEqual(self.prj.list_work_areas(), ['anna-mdl', 'anna-rigging'])
 
     def test_get_project_from_path(self):
         project = get_project_from_path(self.anna_mdl_work.directory)
-        self.assertEqual(project.list_works(), ['anna-mdl'])
+        self.assertEqual(project.list_work_areas(), ['anna-mdl'])
 
     def test_junction_point_work_output(self):
         # ensure a resource got its output directory by default
@@ -686,7 +686,7 @@ class TestResources(unittest.TestCase):
         self.anna_mdl_work = self.anna_mdl.checkout()
         high_geo_directory = os.path.join(self.anna_mdl_work.output_directory, "high_geo")
         utils.add_file_to_directory(high_geo_directory, "hi.abc")
-        anna_rig_work.add_input("anna-mdl/high_geo", consider_work_product=True)
+        anna_rig_work.add_input("anna-mdl/high_geo", consider_work_area=True)
         self.assertTrue(os.path.exists(os.path.join(anna_rig_work.directory, cfg.work_input_dir, "anna-mdl~high_geo", "hi.abc")))
 
     def test_work_add_input_with_custom_name(self):
@@ -718,7 +718,7 @@ class TestResources(unittest.TestCase):
         self.assertTrue("V2.txt" in os.listdir(abc_input_dir))
 
         utils.add_file_to_directory(self.anna_mdl_work.product_directory + "/abc", "V3.txt")
-        anna_rig_work.update_input("anna-mdl/abc", consider_work_product=True)
+        anna_rig_work.update_input("anna-mdl/abc", consider_work_area=True)
         self.assertTrue("V3.txt" in os.listdir(abc_input_dir))
 
         # input does update even if a mutable uri was given first
@@ -734,7 +734,7 @@ class TestResources(unittest.TestCase):
 
         # input uri change is permanent
         utils.add_file_to_directory(self.anna_mdl_work.product_directory + "/abc", "V4.txt")
-        anna_rig_work.update_input("anna-mdl/abc", consider_work_product=True)
+        anna_rig_work.update_input("anna-mdl/abc", consider_work_area=True)
         self.assertTrue("V4.txt" in os.listdir(abc_input_dir))
 
         # test an input with mutable uri keep the last product version used when checkout

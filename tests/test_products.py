@@ -1,9 +1,9 @@
 """
-Tests of the representations model :
-- a version products directory only contains representations (main by default)
-- each representation can declare which work inputs it uses, linked in {representation}/inputs/
+Tests of the products model :
+- a version products directory only contains products (main by default)
+- each product can declare which work inputs it uses, linked in {product}/inputs/
 - those links are rebuilt from the database on download, inputs are downloaded transitively
-- the relative paths written in a representation (inputs/<name>/...) stay valid for its consumers
+- the relative paths written in a product (inputs/<name>/...) stay valid for its consumers
 """
 import os
 import unittest
@@ -13,7 +13,7 @@ from pulse.api import Connection
 import pulse.config as cfg
 from pulse.exception import PulseError
 
-project_name = "repr_test"
+project_name = "products_test"
 storage_name = "main_storage"
 
 
@@ -28,7 +28,7 @@ def read(path):
         return f.read()
 
 
-class RepresentationsTestCase(unittest.TestCase):
+class ProductsTestCase(unittest.TestCase):
     def setUp(self):
         utils.reset_test_data()
         self.cnx = Connection(adapter="json_db", path=utils.json_db_path)
@@ -40,11 +40,11 @@ class RepresentationsTestCase(unittest.TestCase):
             default_repository=storage_name,
             product_user_root=utils.sandbox_products_path
         )
-        # textures : two representations, ld and hd
+        # textures : two products, ld and hd
         tex_work = self.prj.create_resource("anna-tex").checkout()
         write(os.path.join(tex_work.directory, "tex.psd"))
-        write(os.path.join(tex_work.output_directory, "ld", "diffuse.png"), "tex ld v1")
-        write(os.path.join(tex_work.output_directory, "hd", "diffuse.png"), "tex hd v1")
+        write(os.path.join(tex_work.add_product("ld"), "diffuse.png"), "tex ld v1")
+        write(os.path.join(tex_work.add_product("hd"), "diffuse.png"), "tex hd v1")
         self.tex_v1 = tex_work.publish()
         self.tex_work = tex_work
 
@@ -61,12 +61,11 @@ class RepresentationsTestCase(unittest.TestCase):
         rig_work.add_input("anna-tex/ld", input_name="tex_ld")
         # the work file and the exported rig reference the texture through inputs/, without "../"
         write(os.path.join(rig_work.directory, "anna_rig.blend"), "inputs/tex_ld/diffuse.png")
-        write(os.path.join(rig_work.output_directory, "ld", "rig.blend"), "inputs/tex_ld/diffuse.png")
-        rig_work.set_product_inputs("ld", ["tex_ld"])
+        write(os.path.join(rig_work.add_product("ld", inputs=["tex_ld"]), "rig.blend"), "inputs/tex_ld/diffuse.png")
         return rig_work, rig_work.publish("rig ld")
 
 
-class TestStructure(RepresentationsTestCase):
+class TestStructure(ProductsTestCase):
     def test_file_at_products_root_is_refused(self):
         work = self.prj.create_resource("anna-mdl").checkout()
         write(os.path.join(work.directory, "mdl.blend"))
@@ -74,7 +73,7 @@ class TestStructure(RepresentationsTestCase):
         with self.assertRaises(PulseError):
             work.publish()
 
-    def test_inputs_is_a_reserved_representation_name(self):
+    def test_inputs_is_a_reserved_product_name(self):
         work = self.prj.create_resource("anna-mdl").checkout()
         write(os.path.join(work.directory, "mdl.blend"))
         write(os.path.join(work.output_directory, cfg.work_input_dir, "mdl.abc"))
@@ -83,18 +82,18 @@ class TestStructure(RepresentationsTestCase):
         with self.assertRaises(PulseError):
             work.set_product_inputs(cfg.work_input_dir, [])
 
-    def test_uri_without_representation_targets_main(self):
+    def test_uri_without_product_targets_main(self):
         work = self.prj.create_resource("anna-mdl").checkout()
         write(os.path.join(work.directory, "mdl.blend"))
-        write(os.path.join(work.output_directory, "main", "mdl.abc"))
+        write(os.path.join(work.add_product(), "mdl.abc"))
         work.publish()
         consumer = self.prj.create_resource("anna-rig").checkout()
         consumer.add_input("anna-mdl")
-        # default input name : no version, no representation when it's main
+        # default input name : no version, no product when it's main
         self.assertEqual(consumer.get_inputs(), {"anna-mdl": "anna-mdl@1/main"})
         self.assertTrue(os.path.exists(os.path.join(consumer.input_directory, "anna-mdl", "mdl.abc")))
 
-    def test_input_links_target_the_representation_root(self):
+    def test_input_links_target_the_product_root(self):
         work = self.prj.create_resource("anna-rig").checkout()
         work.add_input("anna-tex/ld")
         link = os.path.join(work.input_directory, "anna-tex~ld")
@@ -103,12 +102,12 @@ class TestStructure(RepresentationsTestCase):
             work.add_input("anna-tex/ld/sub")
 
 
-class TestDeclarations(RepresentationsTestCase):
-    def test_representations_have_no_input_by_default(self):
+class TestDeclarations(ProductsTestCase):
+    def test_products_have_no_input_by_default(self):
         anim_work = self.prj.create_resource("sh010-anim").checkout()
         anim_work.add_input("anna-tex/hd", input_name="tex_hd")
         write(os.path.join(anim_work.directory, "anim.blend"))
-        write(os.path.join(anim_work.output_directory, "main", "anim.usd"))
+        write(os.path.join(anim_work.add_product("main"), "anim.usd"))
         anim_v1 = anim_work.publish()
         self.assertEqual(anim_v1.products_inputs, {})
         self.assertFalse(os.path.exists(os.path.join(anim_v1.product_directory, "main", cfg.work_input_dir)))
@@ -144,7 +143,7 @@ class TestDeclarations(RepresentationsTestCase):
         self.assertFalse(os.path.lexists(os.path.join(work.output_directory, "ld", cfg.work_input_dir, "tex_hd")))
 
 
-class TestPublishAndConsume(RepresentationsTestCase):
+class TestPublishAndConsume(ProductsTestCase):
     def test_publish_records_frozen_inputs_and_uploads_no_link(self):
         rig_work, rig_v1 = self.publish_rig_ld()
         self.assertEqual(rig_v1.products_inputs, {"ld": {"tex_ld": "anna-tex@1/ld"}})
@@ -172,15 +171,21 @@ class TestPublishAndConsume(RepresentationsTestCase):
         texture = os.path.join(os.path.dirname(rig_file), read(rig_file))
         self.assertEqual(read(texture), "tex ld v1")
 
-        # only the needed representations are in the animator cache : no hd texture
+        # the product directory structure is rebuilt without nesting the product in itself
+        self.assertEqual(sorted(os.listdir(os.path.join(prj_b.get_published_version("anna-rig@1").product_directory,
+                                                        "ld"))), [cfg.work_input_dir, "rig.blend"])
+        tex_ld_b = os.path.join(prj_b.get_published_version("anna-tex@1").product_directory, "ld")
+        self.assertEqual(sorted(os.listdir(tex_ld_b)), ["diffuse.png"])
+
+        # only the needed products are in the animator cache : no hd texture
         tex_v1_b = prj_b.get_published_version("anna-tex@1")
         self.assertTrue(tex_v1_b.is_local("ld"))
         self.assertFalse(tex_v1_b.is_local("hd"))
 
-    def test_updated_input_follows_in_representations_and_published_rig_stays_frozen(self):
+    def test_updated_input_follows_in_products_and_published_rig_stays_frozen(self):
         rig_work, rig_v1 = self.publish_rig_ld()
         # the surfacing publishes new textures
-        write(os.path.join(self.tex_work.output_directory, "ld", "diffuse.png"), "tex ld v2")
+        write(os.path.join(self.tex_work.add_product("ld"), "diffuse.png"), "tex ld v2")
         tex_v2 = self.tex_work.publish()
         self.assertEqual(tex_v2.version, 2)
 
@@ -192,7 +197,7 @@ class TestPublishAndConsume(RepresentationsTestCase):
 
         # a new version starts with empty products : the publisher exports the rig again, and the
         # consumer gets the new textures
-        write(os.path.join(rig_work.output_directory, "ld", "rig.blend"), "inputs/tex_ld/diffuse.png")
+        write(os.path.join(rig_work.get_product_path("ld"), "rig.blend"), "inputs/tex_ld/diffuse.png")
         rig_v2 = rig_work.publish("new textures")
         self.assertEqual(rig_v2.products_inputs, {"ld": {"tex_ld": "anna-tex@2/ld"}})
         prj_b = self.other_machine("animator")
@@ -224,6 +229,62 @@ class TestPublishAndConsume(RepresentationsTestCase):
         self.assertEqual(sorted(purged), ["anna-rig@1", "anna-tex@1"])
         self.assertFalse(os.path.exists(rig_v1_b.product_directory))
         self.assertFalse(os.path.exists(tex_v1_b.product_directory))
+
+
+class TestProductsApi(ProductsTestCase):
+    def test_add_product_creates_the_directory_and_is_idempotent(self):
+        work = self.prj.create_resource("anna-mdl").checkout()
+        path = work.add_product()
+        self.assertEqual(os.path.realpath(path),
+                         os.path.realpath(os.path.join(work.output_directory, cfg.default_product)))
+        self.assertTrue(os.path.isdir(path))
+        write(os.path.join(path, "mdl.abc"))
+        self.assertEqual(work.add_product(), path)
+        self.assertTrue(os.path.exists(os.path.join(path, "mdl.abc")))
+
+    def test_add_product_refuses_reserved_and_invalid_names(self):
+        work = self.prj.create_resource("anna-mdl").checkout()
+        for name in (cfg.work_product, cfg.work_input_dir, "a/b", ".."):
+            with self.assertRaises(PulseError):
+                work.add_product(name)
+
+    def test_add_product_with_inputs(self):
+        work = self.prj.create_resource("anna-rig").checkout()
+        work.add_input("anna-tex/ld", input_name="tex_ld")
+        path = work.add_product("ld", inputs=["tex_ld"])
+        self.assertEqual(work.get_product_inputs(), {"ld": ["tex_ld"]})
+        self.assertEqual(read(os.path.join(path, cfg.work_input_dir, "tex_ld", "diffuse.png")), "tex ld v1")
+
+    def test_product_paths(self):
+        work = self.prj.create_resource("anna-mdl").checkout()
+        self.assertEqual(work.get_product_path("ld"), os.path.join(work.product_directory, "ld"))
+        self.assertFalse(os.path.exists(work.get_product_path("ld")))
+        # the work product is the work area itself
+        self.assertEqual(work.get_product_path(cfg.work_product), work.directory)
+
+    def test_get_products(self):
+        work = self.prj.create_resource("anna-mdl").checkout()
+        write(os.path.join(work.add_product("abc"), "mdl.abc"))
+        work.add_product("ld")
+        self.assertEqual(work.get_products(), ["abc"])
+        self.assertEqual(work.get_products(include_empty=True), ["abc", "ld"])
+
+    def test_remove_product(self):
+        work = self.prj.create_resource("anna-rig").checkout()
+        work.add_input("anna-tex/ld", input_name="tex_ld")
+        write(os.path.join(work.add_product("ld", inputs=["tex_ld"]), "rig.blend"))
+        work.remove_product("ld")
+        self.assertFalse(os.path.exists(work.get_product_path("ld")))
+        self.assertEqual(work.get_product_inputs(), {})
+        # the texture product in the cache is untouched
+        self.assertEqual(read(os.path.join(self.tex_v1.product_directory, "ld", "diffuse.png")), "tex ld v1")
+
+    def test_hand_made_product_directory_still_works(self):
+        work = self.prj.create_resource("anna-mdl").checkout()
+        write(os.path.join(work.directory, "mdl.blend"))
+        write(os.path.join(work.output_directory, "abc", "mdl.abc"))
+        self.assertEqual(work.get_products(), ["abc"])
+        self.assertIn("abc", work.publish().products)
 
 
 if __name__ == '__main__':

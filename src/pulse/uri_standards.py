@@ -124,29 +124,29 @@ def filename_to_uri(filename):
     return filename.replace("~", "/")
 
 
-def get_representation(uri):
+def get_product_name(uri):
     """
-    return the representation targeted by a product uri. The uri subpath is the representation name,
-    the default representation is used if the uri has no subpath.
+    return the product targeted by a product uri. The uri subpath is the product name,
+    the default product is used if the uri has no subpath.
 
     :param uri: product uri, ie : anna-rig@3/ld
-    :return: representation name
+    :return: product name
     """
     subpath = convert_to_dict(uri)["subpath"].strip("/")
     if not subpath:
-        return cfg.default_representation
-    if subpath != cfg.work_representation:
-        check_representation_name(subpath)
+        return cfg.default_product
+    if subpath != cfg.work_product:
+        check_product_name(subpath)
     return subpath
 
 
-def get_explicit_representation(uri):
+def get_explicit_product_name(uri):
     """
-    return the representation written in the uri, None if the uri has no subpath
+    return the product written in the uri, None if the uri has no subpath
     """
     if not convert_to_dict(uri)["subpath"].strip("/"):
         return None
-    return get_representation(uri)
+    return get_product_name(uri)
 
 
 def get_resource_uri(uri):
@@ -157,9 +157,9 @@ def get_resource_uri(uri):
     return convert_from_dict({"entity": uri_dict["entity"], "resource_type": uri_dict["resource_type"]})
 
 
-def check_representation_name(name):
+def check_product_name(name):
     """
-    raise a PulseUriError if the name can't be used as a representation (or input) name
+    raise a PulseUriError if the name can't be used as a product (or input) name
     """
     if not name or "/" in name or "\\" in name or name in (".", ".."):
         raise PulseUriError("invalid name : " + str(name))
@@ -170,7 +170,7 @@ def check_representation_name(name):
 def default_input_name(uri):
     """
     return the default input name for a product uri : the uri without its version, and without the
-    representation when it's the default one. The version is never part of the name, so the paths written
+    product when it's the default one. The version is never part of the name, so the paths written
     in files through the inputs directory stay valid when the input is updated.
     The input directory name is uri_to_filename(input name).
 
@@ -179,9 +179,9 @@ def default_input_name(uri):
     """
     uri_dict = convert_to_dict(uri)
     name = convert_from_dict({"entity": uri_dict["entity"], "resource_type": uri_dict["resource_type"]})
-    representation = get_representation(uri)
-    if representation != cfg.default_representation:
-        name += "/" + representation
+    product_name = get_product_name(uri)
+    if product_name != cfg.default_product:
+        name += "/" + product_name
     return name
 
 

@@ -1,7 +1,7 @@
 """
-Tests of the work as a representation :
+Tests of the work as a product :
 - a published work can be an input (resource@version/work), with its inputs rebuilt transitively
-- "last" is resolved per representation
+- "last" is resolved per product
 - a master and its shots : the shot work takes the master work as input, so each shot version records
   the master version it comes from
 """
@@ -14,7 +14,7 @@ from pulse.api import Connection
 import pulse.config as cfg
 from pulse.exception import PulseError
 
-project_name = "work_repr_test"
+project_name = "work_product_test"
 storage_name = "main_storage"
 
 
@@ -29,7 +29,7 @@ def read(path):
         return f.read()
 
 
-class WorkRepresentationTestCase(unittest.TestCase):
+class WorkProductTestCase(unittest.TestCase):
     def setUp(self):
         utils.reset_test_data()
         self.cnx = Connection(adapter="json_db", path=utils.json_db_path)
@@ -55,15 +55,15 @@ class WorkRepresentationTestCase(unittest.TestCase):
         return tex_work, tex_work.publish()
 
 
-class TestWorkAsInput(WorkRepresentationTestCase):
-    def test_work_is_a_reserved_representation_name(self):
+class TestWorkAsInput(WorkProductTestCase):
+    def test_work_is_a_reserved_product_name(self):
         work = self.prj.create_resource("anna-mdl").checkout()
         write(os.path.join(work.directory, "mdl.blend"))
-        write(os.path.join(work.output_directory, cfg.work_representation, "mdl.abc"))
+        write(os.path.join(work.output_directory, cfg.work_product, "mdl.abc"))
         with self.assertRaises(PulseError):
             work.publish()
         with self.assertRaises(PulseError):
-            work.set_product_inputs(cfg.work_representation, [])
+            work.set_product_inputs(cfg.work_product, [])
 
     def test_published_work_as_input_with_its_inputs(self):
         self.publish_textures()
@@ -71,7 +71,7 @@ class TestWorkAsInput(WorkRepresentationTestCase):
         rig_work.add_input("anna-tex/ld", input_name="tex_ld")
         write(os.path.join(rig_work.directory, "anna_rig.blend"), "inputs/tex_ld/diffuse.png")
         rig_v1 = rig_work.publish()
-        self.assertIn(cfg.work_representation, rig_v1.representations)
+        self.assertIn(cfg.work_product, rig_v1.products)
 
         # on another machine, a lookdev artist takes the rig work as input
         prj_b = self.other_machine("lookdev")
@@ -84,21 +84,21 @@ class TestWorkAsInput(WorkRepresentationTestCase):
         self.assertEqual(read(os.path.join(os.path.dirname(work_file), read(work_file))), "tex ld v1")
         # it's in the read only cache, not checked out
         rig_v1_b = prj_b.get_published_version("anna-rig@1")
-        self.assertTrue(rig_v1_b.is_local(cfg.work_representation))
-        mode = os.stat(os.path.join(rig_v1_b.product_directory, cfg.work_representation, "anna_rig.blend")).st_mode
+        self.assertTrue(rig_v1_b.is_local(cfg.work_product))
+        mode = os.stat(os.path.join(rig_v1_b.product_directory, cfg.work_product, "anna_rig.blend")).st_mode
         self.assertFalse(mode & stat.S_IWUSR)
 
     def test_local_work_as_input(self):
         rig_work = self.prj.create_resource("anna-rig").checkout()
         write(os.path.join(rig_work.directory, "anna_rig.blend"), "work in progress")
         lookdev_work = self.prj.create_resource("anna-lookdev").checkout()
-        lookdev_work.add_input("anna-rig/work", consider_work_product=True)
+        lookdev_work.add_input("anna-rig/work", consider_work_area=True)
         linked = os.path.join(lookdev_work.input_directory, "anna-rig~work", "anna_rig.blend")
         self.assertEqual(read(linked), "work in progress")
 
 
-class TestLastPerRepresentation(WorkRepresentationTestCase):
-    def test_last_version_containing_the_representation(self):
+class TestLastPerProduct(WorkProductTestCase):
+    def test_last_version_containing_the_product(self):
         work = self.prj.create_resource("sh010-lighting").checkout()
         write(os.path.join(work.directory, "sh010.blend"), "v1")
         write(os.path.join(work.output_directory, "main", "lights.usda"))
@@ -115,13 +115,13 @@ class TestLastPerRepresentation(WorkRepresentationTestCase):
         self.assertEqual(comp_work.get_inputs(), {"sh010-lighting": "sh010-lighting@1/main"})
 
 
-class TestMasterAndShots(WorkRepresentationTestCase):
+class TestMasterAndShots(WorkProductTestCase):
     """
     a master work and its shots : each shot work takes the master work as input, so each shot version
     records the master version it comes from. A pipeline tool can update the shots from its own sandbox.
     """
     def setUp(self):
-        WorkRepresentationTestCase.setUp(self)
+        WorkProductTestCase.setUp(self)
         master_work = self.prj.create_resource("seq010-master").checkout()
         write(os.path.join(master_work.directory, "master.blend"), "master v1")
         master_work.publish()

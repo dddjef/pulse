@@ -70,46 +70,48 @@ So when a user checkout a resource, all the needed inputs will be downloaded in 
 Dependencies tracking also helps to purged unused resources. Pulse have utilities for this based on the unused time.
 
 
-Products, representations and inputs
-====================================
-A work publishes products in its ``output`` directory. A version products directory only contains
-**representations** : one directory per representation (``main`` by default, ``ld``, ``hd``, ``abc``...).
-A file directly in ``output`` is refused at publish.
+Resources, work areas, products and inputs
+==========================================
+An artist works a **resource** (``anna-rig``, ``sh010-lighting``) in a **work area** (``WorkArea``).
+A published version of a resource is a set of **products** published together : always ``work``, the work
+area state, plus the products it generates (``main`` by default, ``ld``, ``hd``, ``abc``...). Each product
+can have **inputs** : links to products of other resources. The work area inputs are the inputs of its
+``work`` product.
 
-A product uri targets a representation : ``anna-rig@3/ld``. Without representation, ``main`` is used.
-Without version, the last one is used. An input links ``{work}/inputs/{input name}`` to the root of the
-representation, and the default input name has no version (``anna-rig/ld``, directory ``anna-rig~ld``),
-so the paths written in files stay valid when the input is updated.
-
-Each representation can declare which work inputs it uses (none by default) ::
+Products are created in the work area ``output`` directory, one directory per product. ``add_product``
+validates the name and returns the directory; creating the directory by hand works too. A file directly
+in ``output`` is refused at publish, ``work`` and ``inputs`` are reserved names ::
 
     work.add_input("anna-tex/ld", input_name="tex_ld")
-    work.set_product_inputs("ld", ["tex_ld"])   # links output/ld/inputs/tex_ld
+    path = work.add_product("ld", inputs=["tex_ld"])   # output/ld/, with ld/inputs/tex_ld
+    # export the rig in path
     work.publish()
 
-The representation is then a self-contained unit : its files and an ``inputs`` directory with the same
-names as in the work. A file referencing ``inputs/tex_ld/diffuse.png`` relatively to itself stays valid
-in the work, once published, and for its consumers, as long as the DCC exports it without remapping the
-paths (ie: Blender ``save_as_mainfile(copy=True, relative_remap=False)``). The links are not stored in
-the repository : they are rebuilt from the database on download, and the inputs are downloaded
-transitively. Pulse never reads the files content : the declaration is given by the caller, typically a
-pipeline publisher which reads the paths with the DCC API.
+A product uri is ``resource@version/product`` : ``anna-rig@3/ld``. Without product, ``main`` is used.
+Without version, the last version containing the product is used. An input links
+``{work area}/inputs/{input name}`` to the product root, and the default input name has no version
+(``anna-rig/ld``, directory ``anna-rig~ld``), so the paths written in files stay valid when the input is
+updated.
 
-The work representation
-=======================
-The work is the ``work`` representation of a version : the one checked out by default, as an editable
-copy in the user sandbox. ``work`` and ``inputs`` are reserved names for representations.
+A product is a self-contained unit : its files and an ``inputs`` directory with the same names as in the
+work area (none by default, see ``set_product_inputs``). A file referencing ``inputs/tex_ld/diffuse.png``
+relatively to itself stays valid in the work area, once published, and for its consumers, as long as the
+DCC exports it without remapping the paths (ie: Blender ``save_as_mainfile(copy=True, relative_remap=False)``).
+The links are not stored in the repository : they are rebuilt from the database on download, and the
+inputs are downloaded transitively. Pulse never reads the files content : the declaration is given by the
+caller, typically a pipeline publisher which reads the paths with the DCC API.
 
-A published work can be an input like any representation (``anna-rig@3/work``) : it's downloaded read only
-in the local cache, with its own inputs rebuilt transitively, so the paths written in its files stay valid.
-With ``consider_work_product=True``, the input can link a local unpublished work instead.
+The work product
+================
+The ``work`` product is the one checked out by default, as an editable work area. A published work can be
+an input like any product (``anna-rig@3/work``) : it's downloaded read only in the local cache, with its
+own inputs rebuilt transitively, so the paths written in its files stay valid. With
+``consider_work_area=True``, the input can link a local unpublished work area instead.
 
-"Last" is resolved per representation : ``sh010-lighting/main`` is the last version containing ``main``.
-
-A master and its shots : each shot work takes the master work as input (``seq010-master/work``), so each
-shot version records in its work inputs the master version it comes from. A pipeline tool can update the
-shots from its own sandbox (``Project.set_local_roots``), producing each shot representations from the shot
-work.
+A master and its shots : each shot work area takes the master work as input (``seq010-master/work``), so
+each shot version records in its work inputs the master version it comes from. A pipeline tool can update
+the shots from its own sandbox (``Project.set_local_roots``), producing each shot products from the shot
+work area.
 
 Repositories
 ============

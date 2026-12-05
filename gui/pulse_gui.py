@@ -172,7 +172,7 @@ class InputsWindow(QDialog):
                     self.pulse_work_node.add_input(
                         current_item.pulse_node.uri,
                         input_name=input_name,
-                        consider_work_product=True
+                        consider_work_area=True
                     )
                 else:
                     self.pulse_work_node.add_input(current_item.pulse_node.uri, input_name=input_name)
@@ -501,14 +501,14 @@ class MainWindow(QMainWindow):
         if self.sandbox_pushButton.isChecked():
             self.sandbox_pushButton.setStyleSheet('QPushButton {font-weight: bold;}')
             self.project_pushButton.setStyleSheet('QPushButton {font-weight: normal;}')
-            resources_uri = self.project.list_works(self.get_filter_string())
+            resources_uri = self.project.list_work_areas(self.get_filter_string())
             try:
                 for resource_uri in resources_uri:
                     uri_dict = pulse_uri.convert_to_dict(resource_uri)
                     if not self.filterTemplates_checkBox.isChecked() and uri_dict["entity"] == pulse_cfg.template_name:
                         continue
                     resource = self.project.get_resource(uri_dict["entity"], uri_dict["resource_type"])
-                    work = pulse.Work(resource).read()
+                    work = pulse.WorkArea(resource).read()
                     resource_item = PulseItem([resource_uri], work)
                     self.treeWidget.addTopLevelItem(resource_item)
                     for product_type in work.list_published_versions():
@@ -519,7 +519,7 @@ class MainWindow(QMainWindow):
                 print_exception(ex, self)
                 return
             self.tableWidget.setRowCount(0)
-            self.message_user(str(len(resources_uri)) + " Work(s) listed", "INFO")
+            self.message_user(str(len(resources_uri)) + " WorkArea(s) listed", "INFO")
         else:
             self.project_pushButton.setStyleSheet('QPushButton {font-weight: bold;}')
             self.sandbox_pushButton.setStyleSheet('QPushButton {font-weight: normal;}')
@@ -606,7 +606,7 @@ class MainWindow(QMainWindow):
                     input_index += 1
                 self.show_details(properties)
 
-            if isinstance(item.pulse_node, pulse.Work):
+            if isinstance(item.pulse_node, pulse.WorkArea):
                 properties = {
                     "directory": item.pulse_node.directory,
                     "version": item.pulse_node.version,
@@ -687,7 +687,7 @@ class MainWindow(QMainWindow):
             action2 = rc_menu.addAction(self.tr("Edit Inputs"))
             action2.triggered.connect(partial(self.node_edit_inputs, item))
 
-        elif isinstance(item.pulse_node, pulse.Work):
+        elif isinstance(item.pulse_node, pulse.WorkArea):
             action = rc_menu.addAction(self.tr("Commit"))
             action.triggered.connect(partial(self.commit_work, item))
             action2 = rc_menu.addAction(self.tr("Create Product"))
