@@ -19,6 +19,7 @@ from datetime import datetime
 import sys
 import ctypes
 import json
+import getpass
 import subprocess
 
 
@@ -30,6 +31,29 @@ def get_product_path(product, product_name):
     if product_name == cfg.work_product and isinstance(product, WorkArea):
         return product.directory
     return os.path.join(product.product_directory, product_name)
+
+
+class OfflineDatabase:
+    """
+    database used by an offline connection : every call raises PulseOfflineError, so Pulse falls back on the
+    local data (project settings registry, published versions metadata in the local cache)
+    """
+    def get_user_name(self):
+        return getpass.getuser()
+
+    def __getattr__(self, name):
+        def offline(*args, **kwargs):
+            raise PulseOfflineError("the database is not available offline (" + name + ")")
+        return offline
+
+
+def get_local_registry_path():
+    """
+    file where the projects settings are kept for offline sessions, by user.
+    The PULSE_USER_DATA environment variable can override its directory.
+    """
+    root = os.environ.get("PULSE_USER_DATA") or os.path.join(os.path.expanduser("~"), ".pulse")
+    return os.path.join(root, "projects.json")
 
 
 class PulseDbObject:
@@ -180,7 +204,9 @@ class PublishedVersion(PulseDbObject, LocalProduct):
             'work_inputs': {},
             'work_directories': [],
             'product_directories': [],
-            'products_inputs': {}
+            'products_inputs': {},
+            'product_files': {},
+            'omitted': False
         }
         LocalProduct.__init__(self)
         self.directory = self.product_directory
@@ -191,7 +217,37 @@ class PublishedVersion(PulseDbObject, LocalProduct):
 
     @property
     def files(self):
+        """
+        work files of the version : {relative path: {"checksum": md5}}
+        """
         return self._storage_vars["files"]
+
+    @property
+    def product_files(self):
+        """
+        products files of the version : {"/{product}/relative path": {"checksum": md5}}.
+        Repository adapters can use the checksums to avoid storing the same file twice.
+        """
+        return self._storage_vars["product_files"]
+
+    @property
+    def omitted(self):
+        """
+        an omitted version is skipped when the last version is resolved (ie: a broken publish).
+        It stays available for the inputs which already use it.
+        """
+        return self._storage_vars["omitted"]
+
+    def set_omitted(self, state=True):
+        """
+        omit the version, or restore it with state=False
+        """
+        self._storage_vars["omitted"] = bool(state)
+        self._db_update(["omitted"])
+        if os.path.exists(self.local_metadata_file):
+            data = fu.read_data(self.local_metadata_file)
+            data["omitted"] = bool(state)
+            fu.write_data(self.local_metadata_file, data)
 
     @property
     def comment(self):
@@ -224,7 +280,36 @@ class PublishedVersion(PulseDbObject, LocalProduct):
         products = {d.split("/")[1] for d in self.product_directories if d.count("/") == 1}
         return sorted(products | {cfg.work_product})
 
-    def get_inputs(self, product_name):
+    @property
+    def local_metadata_file(self):
+        return os.path.join(os.path.dirname(self.project.commit_product_data_directory), "published_versions",
+                            fu.uri_to_json_filename(self.uri))
+
+    def init_local_product_data(self):
+        """
+        register the version in the local cache, and keep a copy of its database data to use it offline
+        """
+        LocalProduct.init_local_product_data(self)
+        data = dict(self._storage_vars)
+        data["repository"] = self.resource.repository
+        fu.write_data(self.local_metadata_file, data)
+
+    def read_local_metadata(self):
+        """
+        read the version data from the local cache copy. Raise PulseMissingNode if it's not in the local cache
+        """
+        if not os.path.exists(self.local_metadata_file):
+            raise PulseMissingNode("not in the local cache : " + self.uri)
+        data = fu.read_data(self.local_metadata_file)
+        self.resource._storage_vars["repository"] = data.pop("repository", None)
+        self._storage_vars.update(data)
+        return self
+
+    def _check_online(self):
+        if getattr(self.project.cnx, "offline", False):
+            raise PulseOfflineError("offline : can't download " + self.uri + ", it's not in the local cache")
+
+    def get_inputs(self, product_name=cfg.work_product):
         """
         return the frozen inputs of a product : {input name: uri}
         """
@@ -232,14 +317,69 @@ class PublishedVersion(PulseDbObject, LocalProduct):
             return self.work_inputs
         return self.products_inputs.get(product_name, {})
 
-    def create(self, files, work_directories, product_directories, comment, work_inputs, products_inputs=None):
+    def create(self, files, work_directories, product_directories, comment, work_inputs, products_inputs=None,
+               product_files=None):
         self._storage_vars["files"] = files
         self._storage_vars["work_directories"] = work_directories
         self._storage_vars["product_directories"] = product_directories
         self._storage_vars["comment"] = comment
         self._storage_vars["work_inputs"] = work_inputs
         self._storage_vars["products_inputs"] = products_inputs or {}
+        self._storage_vars["product_files"] = product_files or {}
         self.db_create()
+
+    def get_dependencies(self):
+        """
+        return what this version uses : a list of {"uri": used product uri, "input_name", "product": the product
+        of this version using it}
+        """
+        dependencies = []
+        for product, inputs in [(cfg.work_product, self.work_inputs)] + sorted(self.products_inputs.items()):
+            for input_name, uri in sorted(inputs.items()):
+                dependencies.append({"uri": uri, "input_name": input_name, "product": product})
+        return dependencies
+
+    def get_consumers(self, product=None, recursive=False):
+        """
+        return the published versions using this version : a list of {"uri": consumer product uri,
+        "input_name", "product": the product of this version it uses, "dependency": this version uri}
+
+        :param product: only the consumers of this product
+        :param recursive: also the consumers of the consumers. Every product of a version comes from its work,
+            so the next levels follow all the products of the consuming versions.
+        """
+        db = self.project.cnx.db
+        consumers = []
+        seen = set()
+        queue = [(self.uri, product)]
+        while queue:
+            dependency_uri, dependency_product = queue.pop(0)
+            for entry_uri in db.find_uris(self.project.name, "Dependency", dependency_uri + "+*"):
+                data = db.read(self.project.name, "Dependency", entry_uri)
+                if data["dependency"] != dependency_uri:
+                    continue
+                # ignore the entries of an interrupted publish
+                try:
+                    db.read(self.project.name, "PublishedVersion", data["consumer"])
+                except PulseDatabaseMissingObject:
+                    continue
+                for link in data["links"]:
+                    if dependency_product and link["dependency_product"] != dependency_product:
+                        continue
+                    consumer = {
+                        "uri": data["consumer"] + "/" + link["consumer_product"],
+                        "input_name": link["input_name"],
+                        "product": link["dependency_product"],
+                        "dependency": dependency_uri
+                    }
+                    key = (consumer["uri"], consumer["input_name"], dependency_uri)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    consumers.append(consumer)
+                    if recursive and (data["consumer"], None) not in queue:
+                        queue.append((data["consumer"], None))
+        return consumers
 
     def link_product_inputs(self, product_name, resolve_conflict="error"):
         """
@@ -283,6 +423,7 @@ class PublishedVersion(PulseDbObject, LocalProduct):
         """
         download the work product to the local cache, read only, with its inputs
         """
+        self._check_online()
         work_directory = os.path.join(self.product_directory, cfg.work_product)
         if self.project.resolve_local_product_conflict(self.uri, resolve_conflict):
             os.makedirs(work_directory, exist_ok=True)
@@ -348,6 +489,7 @@ class PublishedVersion(PulseDbObject, LocalProduct):
 
         if subpath == cfg.work_product and not destination_folder:
             return self._download_work(resolve_conflict)
+        self._check_online()
 
         if not destination_folder:
             destination_folder = os.path.join(self.product_directory, subpath)
@@ -499,7 +641,14 @@ class WorkArea(LocalProduct):
         with open(self.products_inputs_file, "w") as write_file:
             json.dump(inputs, write_file, indent=4, sort_keys=True)
 
-        return self.update_input(input_name, uri, consider_work_area)
+        try:
+            return self.update_input(input_name, uri, consider_work_area)
+        except Exception:
+            # the input can't be resolved (ie: missing product, offline and not in the cache) : forget it
+            inputs.pop(input_name)
+            with open(self.products_inputs_file, "w") as write_file:
+                json.dump(inputs, write_file, indent=4, sort_keys=True)
+            raise
 
     def update_input(self, input_name, uri=None, consider_work_area=False, resolve_conflict="error"):
         """
@@ -550,9 +699,10 @@ class WorkArea(LocalProduct):
         if work and (not product or product.version < work.version):
             product = work
         elif product:
-            # if it's a commit version, download it
+            # if it's a commit version, download it if it's not in the local cache yet
             # check there's no conflict with a local product
-            product.download(resolve_conflict, subpath=subpath)
+            if not product.is_local(subpath):
+                product.download(resolve_conflict, subpath=subpath)
             if not os.path.exists(get_product_path(product, subpath)):
                 product = None
 
@@ -808,13 +958,16 @@ class WorkArea(LocalProduct):
         self.version = work_data["version"]
         return self
 
-    def publish(self, comment="", restore_template_products=True):
+    def publish(self, comment="", restore_template_products=True, keep_products=True, allow_incomplete=False):
         """
         commit the work to the repository, and publish it to the database
 
         :param comment: a user comment string
-        :param restore_template_products: keep same output products after the commit
-        :return: the created commit object
+        :param keep_products: the next version starts with a copy of the published products (default)
+        :param restore_template_products: if the products are not kept, restore the template products
+        :param allow_incomplete: publish even if a product is empty, or an expected product is missing
+        :return: the created commit object. Its unchanged_products attribute lists the products identical
+            to the previous version (ie: kept products which have not been exported again)
         """
         self._check_exists_in_user_workspace()
         # check current the user permission
@@ -823,7 +976,7 @@ class WorkArea(LocalProduct):
             raise PulseResourceLocked("resource is locked by another user : " + self.resource.lock_user)
 
         # check the work is up to date
-        last_version = self.resource.get_last_version()
+        last_version = self.resource.get_last_version(include_omitted=True)
         expected_version = last_version + 1
         if not self.version == expected_version:
             raise PulseVersionConflict("Your version is deprecated, it should be based on " + str(last_version))
@@ -834,6 +987,17 @@ class WorkArea(LocalProduct):
 
         # check the products structure : only products directories
         product_names = self.get_products()
+        if not allow_incomplete:
+            problems = []
+            empty_products = [p for p in self.get_products(include_empty=True) if p not in product_names]
+            if empty_products:
+                problems.append("empty products : " + ", ".join(empty_products))
+            missing_products = [p for p in self.resource.expected_products if p not in product_names]
+            if missing_products:
+                problems.append("missing expected products : " + ", ".join(missing_products))
+            if problems:
+                raise PulseError("incomplete publish, " + " ; ".join(problems)
+                                 + " (use allow_incomplete=True to publish anyway)")
         declarations = self.get_product_inputs()
         work_inputs = self.get_inputs()
         products_inputs = {
@@ -853,6 +1017,7 @@ class WorkArea(LocalProduct):
         published_version = PublishedVersion(self.resource, self.version)
         self._reserve_version(published_version.uri)
 
+        registered_dependencies = []
         try:
             # upload work files and products to the repository
             work_files = fu.get_file_list(self.directory, [cfg.work_output_dir, cfg.work_input_dir])
@@ -866,17 +1031,30 @@ class WorkArea(LocalProduct):
                 product_files
             )
 
-            # register the version in the database, last : the version exists only if everything succeeded
+            # index the dependencies both ways, then register the version in the database, last : the version
+            # exists only if everything succeeded
+            self._register_dependencies(published_version.uri, work_inputs, products_inputs, registered_dependencies)
             published_version.create(
                 files=self._get_work_files(),
                 work_directories=fu.get_directory_list(self.directory, [cfg.work_output_dir, cfg.work_input_dir]),
                 product_directories=self._get_product_directories(),
                 comment=comment,
                 work_inputs=work_inputs,
-                products_inputs=products_inputs
+                products_inputs=products_inputs,
+                product_files=product_files
             )
+        except Exception:
+            for dependency_uri in registered_dependencies:
+                try:
+                    self.project.cnx.db.delete(self.project.name, "Dependency", dependency_uri)
+                except PulseDatabaseError:
+                    pass
+            raise
         finally:
             self.project.cnx.db.delete(self.project.name, "PendingVersion", published_version.uri)
+
+        # products identical to the previous version
+        published_version.unchanged_products = self._get_unchanged_products(product_files, product_names)
 
         # remove work product data
         os.remove(self.pulse_product_data_file)
@@ -885,8 +1063,10 @@ class WorkArea(LocalProduct):
         self.version += 1
         self.write()
 
-        # restore template products if needed and possible
-        if restore_template_products:
+        # keep the products, or restore template products if needed and possible
+        if keep_products:
+            self._copy_products(published_version.product_directory)
+        elif restore_template_products:
             try:
                 self.restore_template_products()
             except PulseDatabaseMissingObject:
@@ -908,6 +1088,72 @@ class WorkArea(LocalProduct):
 
         published_version.init_local_product_data()
         return published_version
+
+    def _register_dependencies(self, consumer_uri, work_inputs, products_inputs, registered):
+        """
+        index the dependencies of a version in the database, one entry per (dependency version, consumer
+        version), so the consumers of a version can be found. Each entry is created by the consumer publish only,
+        so two publishes never write the same entry.
+        """
+        links = {}
+        for product, inputs in [(cfg.work_product, work_inputs)] + sorted(products_inputs.items()):
+            for input_name, uri in sorted(inputs.items()):
+                dependency_version = uri.split("/", 1)[0]
+                links.setdefault(dependency_version, []).append({
+                    "consumer_product": product,
+                    "input_name": input_name,
+                    "dependency_product": uri_standards.get_product_name(uri)
+                })
+        db = self.project.cnx.db
+        for dependency_version, dependency_links in links.items():
+            entry_uri = dependency_version + "+" + consumer_uri
+            data = {"dependency": dependency_version, "consumer": consumer_uri, "links": dependency_links}
+            try:
+                db.create(self.project.name, "Dependency", entry_uri, data)
+            except PulseDatabaseError:
+                # left by an interrupted publish of this version
+                db.update(self.project.name, "Dependency", entry_uri, data)
+            registered.append(entry_uri)
+
+    def _get_previous_product_files(self):
+        """
+        return the products files of the previous version, the base of this work area
+        """
+        if not self.version or self.version < 2:
+            return {}
+        try:
+            return dict(self.resource.get_commit(self.version - 1).product_files)
+        except (PulseDatabaseMissingObject, PulseDatabaseError, PulseError):
+            return {}
+
+    def _get_unchanged_products(self, product_files, product_names):
+        previous_files = self._get_previous_product_files()
+        unchanged = []
+        for product in product_names:
+            prefix = "/" + product + "/"
+            current = {k: v for k, v in product_files.items() if k.startswith(prefix)}
+            previous = {k: v for k, v in previous_files.items() if k.startswith(prefix)}
+            if current and current == previous:
+                unchanged.append(product)
+        return unchanged
+
+    def _copy_products(self, source_directory):
+        """
+        copy the products of a version in the work area products, without their inputs links
+        """
+        if not os.path.isdir(source_directory):
+            return
+        for product in os.listdir(source_directory):
+            source = os.path.join(source_directory, product)
+            if not os.path.isdir(source):
+                continue
+            shutil.copytree(
+                source,
+                os.path.join(self.product_directory, product),
+                ignore=lambda directory, names: [cfg.work_input_dir] if directory == source else [],
+                dirs_exist_ok=True
+            )
+        fu.lock_directory_content(self.product_directory, lock=False)
 
     def _reserve_version(self, version_uri):
         """
@@ -1028,6 +1274,15 @@ class WorkArea(LocalProduct):
             if os.path.exists(input_product.product_directory):
                 input_product.remove_product_user(self.directory)
 
+        # release the lock held by the user
+        try:
+            resource = self.resource
+            resource.db_read()
+            if resource.lock_state and resource.lock_user == self.project.cnx.user_name:
+                resource.set_lock(False)
+        except PulseDatabaseError:
+            pass
+
         # create the trash work directory
         trash_directory = self._get_trash_directory()
         os.makedirs(trash_directory)
@@ -1067,8 +1322,9 @@ class WorkArea(LocalProduct):
             fu.read_data(self.data_file)["work_files"]
         )
 
-        for relative_path in self._get_product_files():
-            diff["product-" + relative_path] = "added"
+        products_diff = fu.compare_directory_content(self._get_product_files(), self._get_previous_product_files())
+        for relative_path, change in products_diff.items():
+            diff["product-" + relative_path] = change
         return diff
 
 
@@ -1090,7 +1346,8 @@ class Resource(PulseDbObject):
             'lock_user': '',
             'repository': None,
             'resource_template': None,
-            'metas': {}
+            'metas': {},
+            'expected_products': None
         }
 
     @property
@@ -1116,18 +1373,46 @@ class Resource(PulseDbObject):
             versions.append(int(uri_dict["version"]))
         return sorted(versions)
 
-    def get_last_version(self, product_name=None):
+    def get_last_version(self, product_name=None, include_omitted=False):
         """
         return the last published version number, 0 if nothing is published.
+        Omitted versions are skipped, unless include_omitted is True (ie: to number a new version).
         If a product is given, return the last version containing it.
         """
         versions = self.list_versions()
-        if not product_name or product_name == cfg.work_product:
+        if include_omitted:
             return versions[-1] if versions else 0
         for version in reversed(versions):
-            if product_name in self.get_commit(version).products:
-                return version
+            commit = self.get_commit(version)
+            if commit.omitted:
+                continue
+            if product_name and product_name != cfg.work_product and product_name not in commit.products:
+                continue
+            return version
         return 0
+
+    @property
+    def expected_products(self):
+        """
+        the products a publish must contain : the resource own list, or the project list for its resource type
+        """
+        if self._storage_vars["expected_products"] is not None:
+            return list(self._storage_vars["expected_products"])
+        return self.project.get_expected_products(self.resource_type)
+
+    def set_expected_products(self, products):
+        """
+        set the products a publish of this resource must contain. None inherits the project list for the
+        resource type.
+
+        :param products: list of product names, or None
+        """
+        if products is not None:
+            for product in products:
+                uri_standards.check_product_name(product)
+            products = sorted(set(products))
+        self._storage_vars["expected_products"] = products
+        self._db_update(["expected_products"])
 
     @property
     def resource_type(self):
@@ -1221,13 +1506,16 @@ class Resource(PulseDbObject):
         except PulseError:
             return None
 
-    def checkout(self, index="last", restore_products="template", resolve_conflict="error"):
+    def checkout(self, index="last", restore_products="last", resolve_conflict="error", lock=True):
         """
         Download the resource work files in the user work space.
         Download related dependencies if they are not available in user products space
         If the incoming work have input product, those product can be in conflict with local product, by default the
         checkout process will fail with no consequence.
-        :param restore_products: could be : none, template, or last.
+        :param restore_products: could be : none, template, or last (default). "last" restores the products of the
+            checked out version, or the template products for a first checkout.
+        :param lock: lock the resource for the current user (default). Raise PulseResourceLocked if someone
+            else holds the lock.
         To checkout in another place than the user sandbox (ie: a publishing tool), use Project.set_local_roots
         :param index: the commit index to checkout. If not set, the last one will be used
         :param resolve_conflict: can be "error", "mine", or "theirs" depending how Pulse should resolve the conflict.
@@ -1243,8 +1531,14 @@ class Resource(PulseDbObject):
 
         destination_folder = work.directory
 
-        # create the work object
-        last_version = self.get_last_version()
+        if lock:
+            self.db_read()
+            if self.user_needs_lock():
+                raise PulseResourceLocked("resource is locked by " + self.lock_user + " : " + self.uri)
+            self.set_lock(True)
+
+        # create the work object, numbered after all versions, omitted ones included
+        last_version = self.get_last_version(include_omitted=True)
         work.version = last_version + 1
         source_resource = None
         source_commit = None
@@ -1271,6 +1565,9 @@ class Resource(PulseDbObject):
                     pass
 
         # else get the resource commit
+        elif index == "last" and not self.get_last_version():
+            # every version is omitted : start from an empty work
+            source_resource = None
         else:
             source_resource = self
             source_commit = self.get_commit(index)
@@ -1294,13 +1591,17 @@ class Resource(PulseDbObject):
 
         work.write()
         # recreate last commit products from known template or from last commit
+        if restore_products == "last" and source_resource is not self:
+            # first checkout : no previous version of this resource, restore the template products
+            restore_products = "template"
         if restore_products == "template":
             try:
                 work.restore_template_products()
             except PulseDatabaseMissingObject:
                 pass
-        elif restore_products == "last" and source_commit:
+        elif restore_products == "last" and source_commit and source_resource is self:
             source_commit.download(destination_folder=work.product_directory)
+            fu.lock_directory_content(work.product_directory, lock=False)
 
         # download requested input products if needed
         for input_name, input_uri in work.get_inputs().items():
@@ -1381,7 +1682,8 @@ class Project(PulseDbObject):
             "product_user_root": None,
             "default_repository": None,
             "use_linked_output_directory": True,
-            "use_linked_input_directories": True
+            "use_linked_input_directories": True,
+            "expected_products": {}
         }
         self._abs_work_user_root = ""
         self._abs_product_user_root = ""
@@ -1413,6 +1715,30 @@ class Project(PulseDbObject):
     @property
     def use_linked_input_directories(self):
         return self._storage_vars["use_linked_input_directories"]
+
+    def get_expected_products(self, resource_type):
+        """
+        return the products a publish of this resource type must contain
+        """
+        return list(self._storage_vars["expected_products"].get(resource_type, []))
+
+    def set_expected_products(self, resource_type, products):
+        """
+        set the products a publish of a resource type must contain. It applies to all the resources of this
+        type, existing ones included, except those with their own list (Resource.set_expected_products).
+
+        :param resource_type: string
+        :param products: list of product names, empty or None to remove the requirement
+        """
+        expected = dict(self._storage_vars["expected_products"])
+        if products:
+            for product in products:
+                uri_standards.check_product_name(product)
+            expected[resource_type] = sorted(set(products))
+        else:
+            expected.pop(resource_type, None)
+        self._storage_vars["expected_products"] = expected
+        self._db_update(["expected_products"])
 
     def _update_local_roots_path(self):
         self._abs_work_user_root = os.path.expandvars(self.work_user_root)
@@ -1485,7 +1811,10 @@ class Project(PulseDbObject):
         uri_string = uri_string.split("/", 1)[0]
         uri_dict = uri_standards.convert_to_dict(uri_string)
         resource = Resource(self, uri_dict['entity'], uri_dict['resource_type'])
-        resource.db_read()
+        try:
+            resource.db_read()
+        except PulseOfflineError:
+            return self._get_local_published_version(resource, uri_dict['version'], product_name)
 
         if not uri_dict['version'] or uri_dict['version'] == "last":
             last_version = resource.get_last_version(product_name)
@@ -1496,6 +1825,28 @@ class Project(PulseDbObject):
         else:
             index = resource.get_index(uri_dict['version'])
             return resource.get_commit(index)
+
+    def _get_local_published_version(self, resource, version, product_name):
+        """
+        offline : return a published version from the local cache. Without version, the last local version
+        containing the product, in the local cache.
+        """
+        if version and version != "last":
+            return PublishedVersion(resource, int(version)).read_local_metadata()
+        directory = os.path.join(os.path.dirname(self.commit_product_data_directory), "published_versions")
+        versions = []
+        for path in glob.glob(os.path.join(directory, fu.uri_to_json_filename(resource.uri + "@*"))):
+            uri = fu.json_filename_to_uri(os.path.basename(path))
+            if uri.split("@")[0] == resource.uri:
+                versions.append(int(uri.split("@")[1]))
+        for local_version in sorted(versions, reverse=True):
+            published_version = PublishedVersion(resource, local_version).read_local_metadata()
+            if published_version.omitted:
+                continue
+            if product_name and not published_version.is_local(product_name):
+                continue
+            return published_version
+        raise PulseMissingNode("offline : no version of " + resource.uri + " in the local cache")
 
     def list_published_versions(self, uri_pattern="*", local_only=False):
         """
@@ -1578,6 +1929,30 @@ class Project(PulseDbObject):
     def init_from_db(self):
         self.db_read()
         self._update_local_roots_path()
+        self._save_to_local_registry()
+
+    def _local_registry_key(self):
+        return str(self.cnx.path) + "|" + self.name
+
+    def _save_to_local_registry(self):
+        """
+        keep the project settings on the user computer, to open the project offline
+        """
+        path = get_local_registry_path()
+        registry = fu.read_data(path) if os.path.exists(path) else {}
+        registry[self._local_registry_key()] = dict(self._storage_vars)
+        fu.write_data(path, registry)
+
+    def init_from_local_registry(self):
+        """
+        read the project settings saved by a previous online session
+        """
+        path = get_local_registry_path()
+        registry = fu.read_data(path) if os.path.exists(path) else {}
+        if self._local_registry_key() not in registry:
+            raise PulseError("project " + self.name + " has never been opened online on this computer")
+        self._storage_vars.update(registry[self._local_registry_key()])
+        self._update_local_roots_path()
 
     def initialize_sandbox(self):
         # create local data directories
@@ -1609,6 +1984,9 @@ class Project(PulseDbObject):
             resource = Resource(self, uri_dict["entity"], uri_dict["resource_type"]).db_read()
         except PulseDatabaseMissingObject:
             return
+        except PulseOfflineError:
+            # offline : the resource data is unknown, but local work areas and products can still be used
+            return Resource(self, uri_dict["entity"], uri_dict["resource_type"])
         return resource
 
     def create_template(self, resource_type, repository=None, source_resource=None):
@@ -1667,13 +2045,24 @@ class Connection:
     """
         connection instance to a Pulse database
     """
-    def __init__(self, adapter, path="", username="", password="", **settings):
-        self.db = import_adapter("database", adapter).Database(path, username, password, settings)
+    def __init__(self, adapter, path="", username="", password="", offline=False, **settings):
+        """
+        :param offline: work without the database and the repositories : only the local work areas and the
+            products already in the local cache are available (ie: add an input from the cache). The projects
+            must have been opened online once on this computer.
+        """
+        self.offline = offline
         self.path = path
-        self.user_name = self.db.get_user_name()
-        self.repositories = self.get_repositories()
         self._adapter = adapter
         self._settings = settings
+        if offline:
+            self.db = OfflineDatabase()
+            self.user_name = self.db.get_user_name()
+            self.repositories = {}
+            return
+        self.db = import_adapter("database", adapter).Database(path, username, password, settings)
+        self.user_name = self.db.get_user_name()
+        self.repositories = self.get_repositories()
 
     def get_settings(self):
         return {'path': self.path, 'settings': self._settings, 'adapter': self._adapter}
@@ -1729,7 +2118,7 @@ class Connection:
             use_linked_output_directory,
             use_linked_input_directories
         )
-
+        project._save_to_local_registry()
         return project
 
     def get_project(self, project_name):
@@ -1740,6 +2129,9 @@ class Connection:
         :return: Project
         """
         project = Project(self, project_name)
+        if self.offline:
+            project.init_from_local_registry()
+            return project
         try:
             project.init_from_db()
         except PulseDatabaseMissingObject:

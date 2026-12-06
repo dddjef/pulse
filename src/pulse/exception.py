@@ -87,3 +87,7 @@ class PulseResourceLocked(PulseError):
 
 class PulseVersionConflict(PulseError):
     """the version is already published, or being published by someone else"""
+
+
+class PulseOfflineError(PulseDatabaseError):
+    """the operation needs the database or a repository, and the connection is offline"""

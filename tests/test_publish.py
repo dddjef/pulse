@@ -114,7 +114,7 @@ class TestPublishRobustness(PublishTestCase):
         resource = self.prj.create_resource("anna-mdl")
         work = resource.checkout()
         utils.add_file_to_directory(work.directory, "a.txt")
-        resource.set_lock(True, "joe")
+        resource.set_lock(True, "joe", steal=True)    # the checkout locked it for us, joe takes it
         with self.assertRaises(PulseResourceLocked):
             work.publish()
         # still a PulseError for existing callers

@@ -103,8 +103,9 @@ class TestLastPerProduct(WorkProductTestCase):
         write(os.path.join(work.directory, "sh010.blend"), "v1")
         write(os.path.join(work.output_directory, "main", "lights.usda"))
         work.publish()
-        # the second version has only a work (ie: written by a master, not produced yet)
+        # the second version has only a work (ie: the main product is not produced yet)
         write(os.path.join(work.directory, "sh010.blend"), "v2")
+        work.remove_product("main")
         work.publish()
 
         self.assertEqual(self.prj.get_published_version("sh010-lighting").version, 2)

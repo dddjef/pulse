@@ -104,7 +104,7 @@ class TestProjectSettings(unittest.TestCase):
         os.makedirs(work.output_directory)
         # commit
         utils.add_file_to_directory(work.directory)
-        anna_mdl_v1 = work.publish()
+        anna_mdl_v1 = work.publish(allow_incomplete=True)   # the abc product is an empty directory
         # trash
         work.trash(no_backup=True)
         prj.purge_unused_local_products()
@@ -174,17 +174,22 @@ class TestResources(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(froga_mdl_work.directory, "mdl.blend")))
         self.assertTrue(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "mdl.abc")))
 
-        # assert template products state are restored after commit
+        # assert template products state are restored after commit, when products are not kept
         os.remove(os.path.join(froga_mdl_work.product_directory, "abc", "mdl.abc"))
         utils.add_file_to_directory(os.path.join(froga_mdl_work.product_directory, "abc"), "extra.abc")
-        froga_mdl_work.publish()
+        froga_mdl_work.publish(keep_products=False)
         self.assertFalse(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "extra.abc")))
         self.assertTrue(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "mdl.abc")))
 
-        # assert template products are restored after checkout by default
+        # assert the last products are restored after checkout by default
         froga_mdl_work.trash()
         self.assertFalse(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "mdl.abc")))
-        froga_mdl.checkout()
+        froga_mdl_work = froga_mdl.checkout()
+        self.assertTrue(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "extra.abc")))
+
+        # and the template products on demand
+        froga_mdl_work.trash()
+        froga_mdl_work = froga_mdl.checkout(restore_products="template")
         self.assertTrue(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "mdl.abc")))
 
     def test_unused_time_on_purged_product(self):
@@ -211,7 +216,7 @@ class TestResources(unittest.TestCase):
         # test the normal mode
         self.anna_surf_work.trash()
         self.assertEqual(['anna-mdl@1'], self.prj.purge_unused_local_products(dry_mode=False))
-        self.assertFalse(os.path.exists(self.anna_abc_work_product))
+        self.assertFalse(os.path.exists(os.path.join(self.anna_mdl_v1.product_directory, "abc")))
 
     def test_manipulating_trashed_work(self):
         # ensure a file inside output won't be an issue when trashing the work

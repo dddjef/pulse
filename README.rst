@@ -113,6 +113,40 @@ each shot version records in its work inputs the master version it comes from. A
 the shots from its own sandbox (``Project.set_local_roots``), producing each shot products from the shot
 work area.
 
+Production rules
+================
+**Lock.** A checkout locks the resource for its user (``checkout(lock=False)`` to skip it), trashing the
+work area releases the lock. Someone else can't check out or publish a locked resource.
+
+**Products kept.** A new version starts with a copy of the previous products, at checkout and after a
+publish (``publish(keep_products=False)`` to start empty). ``status()`` compares the products to the
+previous version checksums, and ``publish()`` returns the version with ``unchanged_products``: the products
+identical to the previous version, ie: kept but not exported again.
+
+**Expected and empty products.** ``project.set_expected_products("rig", ["ld", "hd"])`` sets the products a
+publish of a resource type must contain. It applies to every resource of the type, existing ones included,
+unless a resource has its own list (``resource.set_expected_products``). A publish fails if an expected
+product is missing or a product is empty, unless ``publish(allow_incomplete=True)``.
+
+**Omitted versions.** ``version.set_omitted()`` hides a broken version from the "last" resolution, and
+``set_omitted(False)`` restores it. The inputs which already use it keep it. New versions are numbered after
+all versions, omitted ones included.
+
+**Checksums.** A published version stores the checksum of each work file (``files``) and each product file
+(``product_files``). Repository adapters can use them to avoid storing the same file twice.
+
+**Dependencies both ways.** ``version.get_dependencies()`` lists what a version uses,
+``version.get_consumers(product=None, recursive=False)`` lists the published versions using it. Recursively,
+the next levels follow all the products of the consuming versions, since every product comes from its work.
+To override a deep dependency (ie: the lighting uses the rig v1, built with textures v1, but wants the
+textures v2), add the textures v2 as an input of the lighting.
+
+**Offline.** ``Connection(adapter, path, offline=True)`` works without the database and the repositories :
+work areas and products already in the local cache are available, ie: adding an input from the cache.
+Without version, an input resolves to the last version in the local cache. Publishing and downloading raise
+``PulseOfflineError``. A project must have been opened online once on the computer (its settings are kept in
+``~/.pulse/projects.json``, or in the ``PULSE_USER_DATA`` directory).
+
 Repositories
 ============
 Each Pulse Resource is linked to a repository, and your project can contain many repositories, even from different type :

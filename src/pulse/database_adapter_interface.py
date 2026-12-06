@@ -28,14 +28,16 @@ class PulseDatabase:
             "product_user_root VARCHAR(255)",
             "default_repository VARCHAR(255)",
             "use_linked_output_directory BOOLEAN",
-            "use_linked_input_directories BOOLEAN"
+            "use_linked_input_directories BOOLEAN",
+            "expected_products LONGTEXT"
         ],
         'Resource': [
             "lock_state BOOLEAN",
             "lock_user VARCHAR(255)",
             "repository VARCHAR(255)",
             "resource_template VARCHAR(255)",
-            "metas LONGTEXT"
+            "metas LONGTEXT",
+            "expected_products LONGTEXT"
         ],
         'PublishedVersion': [
             "version INT",
@@ -44,10 +46,17 @@ class PulseDatabase:
             "work_inputs LONGTEXT",
             "work_directories LONGTEXT",
             "product_directories LONGTEXT",
-            "products_inputs LONGTEXT"
+            "products_inputs LONGTEXT",
+            "product_files LONGTEXT",
+            "omitted BOOLEAN"
         ],
         'PendingVersion': [
             "user VARCHAR(255)"
+        ],
+        'Dependency': [
+            "dependency VARCHAR(255)",
+            "consumer VARCHAR(255)",
+            "links LONGTEXT"
         ]
     }
     adapter_version = '0.0.1'
