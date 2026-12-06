@@ -28,16 +28,14 @@ class PulseDatabase:
             "product_user_root VARCHAR(255)",
             "default_repository VARCHAR(255)",
             "use_linked_output_directory BOOLEAN",
-            "use_linked_input_directories BOOLEAN",
-            "expected_products LONGTEXT"
+            "use_linked_input_directories BOOLEAN"
         ],
         'Resource': [
             "lock_state BOOLEAN",
             "lock_user VARCHAR(255)",
             "repository VARCHAR(255)",
             "resource_template VARCHAR(255)",
-            "metas LONGTEXT",
-            "expected_products LONGTEXT"
+            "metas LONGTEXT"
         ],
         'PublishedVersion': [
             "version INT",

@@ -1346,8 +1346,7 @@ class Resource(PulseDbObject):
             'lock_user': '',
             'repository': None,
             'resource_template': None,
-            'metas': {},
-            'expected_products': None
+            'metas': {}
         }
 
     @property
@@ -1391,28 +1390,30 @@ class Resource(PulseDbObject):
             return version
         return 0
 
+    def get_template(self):
+        """
+        return the template of the resource : its own template (resource_template), or the project template of
+        its resource type (_template-{type}). None for a template, or if there's no template.
+        """
+        if self.entity == cfg.template_name:
+            return None
+        if self.resource_template:
+            return self.project.get_resource(self.resource_template)
+        return self.project.get_template(self.resource_type)
+
     @property
     def expected_products(self):
         """
-        the products a publish must contain : the resource own list, or the project list for its resource type
+        the products a publish must contain : the products of the last version of the resource template.
+        Publishing a new template version changes them for all the resources using it, existing ones included.
         """
-        if self._storage_vars["expected_products"] is not None:
-            return list(self._storage_vars["expected_products"])
-        return self.project.get_expected_products(self.resource_type)
-
-    def set_expected_products(self, products):
-        """
-        set the products a publish of this resource must contain. None inherits the project list for the
-        resource type.
-
-        :param products: list of product names, or None
-        """
-        if products is not None:
-            for product in products:
-                uri_standards.check_product_name(product)
-            products = sorted(set(products))
-        self._storage_vars["expected_products"] = products
-        self._db_update(["expected_products"])
+        template = self.get_template()
+        if not template:
+            return []
+        last_version = template.get_last_version()
+        if not last_version:
+            return []
+        return [p for p in template.get_commit(last_version).products if p != cfg.work_product]
 
     @property
     def resource_type(self):
@@ -1682,8 +1683,7 @@ class Project(PulseDbObject):
             "product_user_root": None,
             "default_repository": None,
             "use_linked_output_directory": True,
-            "use_linked_input_directories": True,
-            "expected_products": {}
+            "use_linked_input_directories": True
         }
         self._abs_work_user_root = ""
         self._abs_product_user_root = ""
@@ -1715,30 +1715,6 @@ class Project(PulseDbObject):
     @property
     def use_linked_input_directories(self):
         return self._storage_vars["use_linked_input_directories"]
-
-    def get_expected_products(self, resource_type):
-        """
-        return the products a publish of this resource type must contain
-        """
-        return list(self._storage_vars["expected_products"].get(resource_type, []))
-
-    def set_expected_products(self, resource_type, products):
-        """
-        set the products a publish of a resource type must contain. It applies to all the resources of this
-        type, existing ones included, except those with their own list (Resource.set_expected_products).
-
-        :param resource_type: string
-        :param products: list of product names, empty or None to remove the requirement
-        """
-        expected = dict(self._storage_vars["expected_products"])
-        if products:
-            for product in products:
-                uri_standards.check_product_name(product)
-            expected[resource_type] = sorted(set(products))
-        else:
-            expected.pop(resource_type, None)
-        self._storage_vars["expected_products"] = expected
-        self._db_update(["expected_products"])
 
     def _update_local_roots_path(self):
         self._abs_work_user_root = os.path.expandvars(self.work_user_root)

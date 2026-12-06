@@ -123,10 +123,14 @@ publish (``publish(keep_products=False)`` to start empty). ``status()`` compares
 previous version checksums, and ``publish()`` returns the version with ``unchanged_products``: the products
 identical to the previous version, ie: kept but not exported again.
 
-**Expected and empty products.** ``project.set_expected_products("rig", ["ld", "hd"])`` sets the products a
-publish of a resource type must contain. It applies to every resource of the type, existing ones included,
-unless a resource has its own list (``resource.set_expected_products``). A publish fails if an expected
-product is missing or a product is empty, unless ``publish(allow_incomplete=True)``.
+**Expected and empty products.** The expected products of a resource are the products of the last version
+of its template : its own template (``create_resource(uri, source_resource=template)``), or the project
+template of its resource type (``_template-{type}``, see ``create_template``). Publishing a new template
+version changes them for every resource using it, existing ones included. A publish fails if an expected
+product is missing or a product is empty, unless ``publish(allow_incomplete=True)``. As the first checkout
+of a resource copies the template products, a template should have empty products (published with
+``allow_incomplete=True``) : the new resources get empty products to fill, and can't be published until
+they are exported.
 
 **Omitted versions.** ``version.set_omitted()`` hides a broken version from the "last" resolution, and
 ``set_omitted(False)`` restores it. The inputs which already use it keep it. New versions are numbered after

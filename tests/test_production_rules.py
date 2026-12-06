@@ -2,7 +2,7 @@
 Production rules :
 - lock at checkout by default
 - omitted versions
-- expected products, empty products, products kept from a version to the next
+- expected products (from the resource template), empty products, products kept from a version to the next
 - products checksums in the published version
 - dependencies queried both ways, overriding a deep dependency
 - offline : add inputs from the local cache without the database
@@ -104,27 +104,55 @@ class TestOmit(RulesTestCase):
 
 
 class TestProducts(RulesTestCase):
-    def test_expected_products_by_resource_type(self):
-        self.prj.set_expected_products("rig", ["ld", "hd"])
+    def publish_rig_template(self, products):
+        """a template with empty products : the new resources get empty products to fill"""
+        template = self.prj.get_template("rig") or self.prj.create_template("rig")
+        work = template.get_work_area() or template.checkout()
+        for product in work.get_products(include_empty=True):
+            work.remove_product(product)
+        write(os.path.join(work.directory, "template.blend"), str(products))
+        for product in products:
+            work.add_product(product)
+        return work.publish(allow_incomplete=True)
+
+    def test_expected_products_come_from_the_template(self):
+        self.publish_rig_template(["ld", "hd"])
         rig = self.prj.create_resource("anna-rig")
+        self.assertEqual(rig.expected_products, ["hd", "ld"])
+        # the first checkout gets the template empty products
         work = rig.checkout()
+        self.assertEqual(work.get_products(include_empty=True), ["hd", "ld"])
         write(os.path.join(work.directory, "rig.blend"))
-        write(os.path.join(work.add_product("ld"), "rig.blend"))
+        write(os.path.join(work.get_product_path("ld"), "rig.blend"))
         with self.assertRaises(PulseError) as error:
             work.publish()
         self.assertIn("hd", str(error.exception))
+        # a removed expected product is reported too
+        work.remove_product("hd")
+        with self.assertRaises(PulseError) as error:
+            work.publish()
+        self.assertIn("missing expected products : hd", str(error.exception))
         self.assertEqual(work.publish(allow_incomplete=True).version, 1)
 
-    def test_expected_products_change_applies_to_existing_resources(self):
+    def test_new_template_version_applies_to_existing_resources(self):
+        self.publish_rig_template(["ld"])
         rig = self.prj.create_resource("anna-rig")
-        self.prj.set_expected_products("rig", ["ld"])
         self.assertEqual(rig.expected_products, ["ld"])
-        # a resource can have its own list
-        rig.set_expected_products(["main"])
-        self.prj.set_expected_products("rig", ["ld", "hd"])
-        self.assertEqual(self.prj.get_resource("anna-rig").expected_products, ["main"])
-        rig.set_expected_products(None)
+        self.publish_rig_template(["ld", "hd"])
         self.assertEqual(self.prj.get_resource("anna-rig").expected_products, ["hd", "ld"])
+
+    def test_resource_with_its_own_template(self):
+        self.publish_rig_template(["ld", "hd"])
+        prop_template = self.prj.create_resource("_template-proprig")
+        work = prop_template.checkout()
+        write(os.path.join(work.directory, "template.blend"))
+        work.add_product("main")
+        work.publish(allow_incomplete=True)
+        chair = self.prj.create_resource("chair-rig", source_resource=prop_template)
+        self.assertEqual(chair.expected_products, ["main"])
+
+    def test_no_template_no_expected_product(self):
+        self.assertEqual(self.prj.create_resource("anna-rig").expected_products, [])
 
     def test_empty_product_is_an_error(self):
         work = self.prj.create_resource("anna-mdl").checkout()
