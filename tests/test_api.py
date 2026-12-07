@@ -177,7 +177,7 @@ class TestResources(unittest.TestCase):
         # assert template products state are restored after commit, when products are not kept
         os.remove(os.path.join(froga_mdl_work.product_directory, "abc", "mdl.abc"))
         utils.add_file_to_directory(os.path.join(froga_mdl_work.product_directory, "abc"), "extra.abc")
-        froga_mdl_work.publish(keep_products=False)
+        froga_mdl_work.publish(keep_products=False, allow_incomplete=True)   # the template file mdl.abc is removed
         self.assertFalse(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "extra.abc")))
         self.assertTrue(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "mdl.abc")))
 

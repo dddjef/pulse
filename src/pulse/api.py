@@ -958,14 +958,17 @@ class WorkArea(LocalProduct):
         self.version = work_data["version"]
         return self
 
-    def publish(self, comment="", restore_template_products=True, keep_products=True, allow_incomplete=False):
+    def publish(self, comment="", restore_template_products=True, keep_products=True, allow_incomplete=False,
+                allow_template_content=False):
         """
         commit the work to the repository, and publish it to the database
 
         :param comment: a user comment string
         :param keep_products: the next version starts with a copy of the published products (default)
         :param restore_template_products: if the products are not kept, restore the template products
-        :param allow_incomplete: publish even if a product is empty, or an expected product is missing
+        :param allow_incomplete: publish even if a product is empty, or an expected product or file is missing
+        :param allow_template_content: publish even if products files are still identical to the template files
+            (ie: placeholders published on purpose so other departments can start)
         :return: the created commit object. Its unchanged_products attribute lists the products identical
             to the previous version (ie: kept products which have not been exported again)
         """
@@ -987,14 +990,28 @@ class WorkArea(LocalProduct):
 
         # check the products structure : only products directories
         product_names = self.get_products()
+        problems = []
         if not allow_incomplete:
-            problems = []
             empty_products = [p for p in self.get_products(include_empty=True) if p not in product_names]
             if empty_products:
                 problems.append("empty products : " + ", ".join(empty_products))
             missing_products = [p for p in self.resource.expected_products if p not in product_names]
             if missing_products:
                 problems.append("missing expected products : " + ", ".join(missing_products))
+        if not (allow_incomplete and allow_template_content):
+            template_files = self.resource.get_template_files()
+            current_files = self._get_product_files()
+            missing_files = sorted(f for f in template_files if f not in current_files
+                                   and f.split("/")[1] in product_names)
+            if missing_files and not allow_incomplete:
+                problems.append("missing expected files : " + ", ".join(missing_files))
+            if not allow_template_content:
+                unchanged_files = sorted(f for f in template_files if f in current_files
+                                         and current_files[f]["checksum"] == template_files[f]["checksum"])
+                if unchanged_files:
+                    raise PulseError("products files still identical to the template : " + ", ".join(unchanged_files)
+                                     + " (use allow_template_content=True to publish them anyway)")
+        if not allow_incomplete:
             if problems:
                 raise PulseError("incomplete publish, " + " ; ".join(problems)
                                  + " (use allow_incomplete=True to publish anyway)")
@@ -1182,7 +1199,7 @@ class WorkArea(LocalProduct):
     def restore_template_products(self):
         if self.resource.entity != cfg.template_name:
 
-            source_resource = self.project.get_template(self.resource.resource_type)
+            source_resource = self.resource.get_template()
 
             # If resource not found, raise missing
             if not source_resource:
@@ -1193,6 +1210,8 @@ class WorkArea(LocalProduct):
             source_commit = source_resource.get_commit("last")
 
             source_commit.download(destination_folder=self.product_directory, resolve_conflict="theirs")
+            fu.lock_directory_content(self.product_directory, lock=False)
+            fu.apply_naming_tokens(self.product_directory, self.resource.naming_values)
 
     def revert(self):
         """
@@ -1392,14 +1411,36 @@ class Resource(PulseDbObject):
 
     def get_template(self):
         """
-        return the template of the resource : its own template (resource_template), or the project template of
-        its resource type (_template-{type}). None for a template, or if there's no template.
+        return the template of the resource : the resource it was created from if it's a template
+        (_template-{type}), else the project template of its resource type. None for a template, or if there's
+        no template. A source resource which is not a template only gives the starting work files.
         """
         if self.entity == cfg.template_name:
             return None
         if self.resource_template:
-            return self.project.get_resource(self.resource_template)
+            source = self.project.get_resource(self.resource_template)
+            if source and source.entity == cfg.template_name:
+                return source
         return self.project.get_template(self.resource_type)
+
+    @property
+    def naming_values(self):
+        """
+        values of the naming tokens for this resource : {"__entity__": "anna", "__type__": "rig"}
+        """
+        return {token: getattr(self, attribute) for token, attribute in cfg.naming_tokens.items()}
+
+    def get_template_version(self):
+        """
+        return the last version of the resource template, None if there's no template or no template version
+        """
+        template = self.get_template()
+        if not template:
+            return None
+        last_version = template.get_last_version()
+        if not last_version:
+            return None
+        return template.get_commit(last_version)
 
     @property
     def expected_products(self):
@@ -1407,13 +1448,22 @@ class Resource(PulseDbObject):
         the products a publish must contain : the products of the last version of the resource template.
         Publishing a new template version changes them for all the resources using it, existing ones included.
         """
-        template = self.get_template()
-        if not template:
+        template_version = self.get_template_version()
+        if not template_version:
             return []
-        last_version = template.get_last_version()
-        if not last_version:
-            return []
-        return [p for p in template.get_commit(last_version).products if p != cfg.work_product]
+        return [p for p in template_version.products if p != cfg.work_product]
+
+    def get_template_files(self):
+        """
+        return the products files of the resource template, named for this resource (naming tokens replaced) :
+        {"/{product}/relative path": {"checksum": md5}}. They are the files a publish must contain, and a file
+        still identical to its template file has not been made for the resource yet.
+        """
+        template_version = self.get_template_version()
+        if not template_version:
+            return {}
+        values = self.naming_values
+        return {fu.replace_tokens(path, values): data for path, data in template_version.product_files.items()}
 
     @property
     def resource_type(self):
@@ -1589,6 +1639,8 @@ class Resource(PulseDbObject):
 
             self.project.cnx.repositories[source_resource.repository].download_work(
                 self.project.name, source_commit.uri, destination_folder)
+            if source_resource is not self:
+                fu.apply_naming_tokens(destination_folder, self.naming_values)
 
         work.write()
         # recreate last commit products from known template or from last commit

@@ -198,6 +198,94 @@ class TestProducts(RulesTestCase):
         self.assertEqual(stored.product_files, tex_v1.product_files)
 
 
+class TestTemplateContent(RulesTestCase):
+    """templates with real files : resources start with content, named with the naming tokens"""
+
+    def publish_template(self, extra_files=()):
+        template = self.prj.get_template("rig") or self.prj.create_template("rig")
+        work = template.get_work_area() or template.checkout()
+        write(os.path.join(work.directory, "__entity___rig.blend"), "template scene")
+        ld = work.add_product("ld")
+        write(os.path.join(ld, "__entity___rig.blend"), "placeholder rig")
+        write(os.path.join(ld, "textures", "__entity___diffuse.png"), "placeholder texture")
+        for relative_path in extra_files:
+            write(os.path.join(ld, relative_path), "placeholder")
+        return work.publish(allow_template_content=True)
+
+    def checkout_anna_rig(self):
+        return (self.prj.get_resource("anna-rig") or self.prj.create_resource("anna-rig")).checkout()
+
+    def test_naming_tokens_at_first_checkout(self):
+        self.publish_template()
+        work = self.checkout_anna_rig()
+        self.assertEqual(read(os.path.join(work.directory, "anna_rig.blend")), "template scene")
+        ld = work.get_product_path("ld")
+        self.assertEqual(read(os.path.join(ld, "anna_rig.blend")), "placeholder rig")
+        self.assertEqual(read(os.path.join(ld, "textures", "anna_diffuse.png")), "placeholder texture")
+        self.assertEqual(sorted(work.resource.get_template_files()), ["/ld/anna_rig.blend",
+                                                                      "/ld/textures/anna_diffuse.png"])
+
+    def test_template_content_is_not_published_by_mistake(self):
+        self.publish_template()
+        work = self.checkout_anna_rig()
+        with self.assertRaises(PulseError) as error:
+            work.publish()
+        self.assertIn("/ld/anna_rig.blend", str(error.exception))
+        self.assertIn("/ld/textures/anna_diffuse.png", str(error.exception))
+
+        # only the rig is done : the texture is still the template one
+        write(os.path.join(work.get_product_path("ld"), "anna_rig.blend"), "anna rig")
+        with self.assertRaises(PulseError) as error:
+            work.publish()
+        self.assertNotIn("anna_rig.blend", str(error.exception))
+        self.assertIn("anna_diffuse.png", str(error.exception))
+
+        write(os.path.join(work.get_product_path("ld"), "textures", "anna_diffuse.png"), "anna texture")
+        self.assertEqual(work.publish().version, 1)
+
+    def test_placeholders_published_on_purpose(self):
+        """the rigging publishes the template rig right away, so the animation can start"""
+        self.publish_template()
+        work = self.checkout_anna_rig()
+        self.assertEqual(work.publish(allow_template_content=True).version, 1)
+
+    def test_missing_expected_file(self):
+        self.publish_template()
+        work = self.checkout_anna_rig()
+        ld = work.get_product_path("ld")
+        write(os.path.join(ld, "anna_rig.blend"), "anna rig")
+        os.remove(os.path.join(ld, "textures", "anna_diffuse.png"))
+        with self.assertRaises(PulseError) as error:
+            work.publish()
+        self.assertIn("missing expected files : /ld/textures/anna_diffuse.png", str(error.exception))
+        self.assertEqual(work.publish(allow_incomplete=True).version, 1)
+
+    def test_new_template_file_applies_to_existing_resources(self):
+        self.publish_template()
+        work = self.checkout_anna_rig()
+        ld = work.get_product_path("ld")
+        write(os.path.join(ld, "anna_rig.blend"), "anna rig")
+        write(os.path.join(ld, "textures", "anna_diffuse.png"), "anna texture")
+        work.publish()
+        self.publish_template(extra_files=["textures/__entity___normal.png"])
+        write(os.path.join(work.get_product_path("ld"), "anna_rig.blend"), "anna rig v2")
+        with self.assertRaises(PulseError) as error:
+            work.publish()
+        self.assertIn("/ld/textures/anna_normal.png", str(error.exception))
+
+    def test_source_resource_which_is_not_a_template(self):
+        """a resource created from another resource only gets its work files, the type template stays"""
+        self.publish_template()
+        source = self.prj.create_resource("bob-rig")
+        source_work = source.checkout(restore_products="none")
+        write(os.path.join(source_work.directory, "bob.blend"))
+        write(os.path.join(source_work.add_product("main"), "bob.abc"))
+        source_work.publish(allow_incomplete=True)
+        chair = self.prj.create_resource("chair-rig", source_resource=source)
+        self.assertEqual(chair.get_template().uri, "_template-rig")
+        self.assertEqual(chair.expected_products, ["ld"])
+
+
 class TestDependencies(RulesTestCase):
     def test_dependencies_both_ways(self):
         tex_work, tex_v1 = self.publish_textures()

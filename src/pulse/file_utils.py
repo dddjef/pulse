@@ -244,3 +244,26 @@ def walk(directory):
     for root, dirs, files in os.walk(directory, topdown=True):
         dirs[:] = [d for d in dirs if not is_directory_link(os.path.join(root, d))]
         yield root, dirs, files
+
+
+def replace_tokens(name, values):
+    """
+    replace the naming tokens in a name or a path : {"__entity__": "anna"} turns __entity___rig.blend into anna_rig.blend
+    """
+    for token, value in values.items():
+        name = name.replace(token, value)
+    return name
+
+
+def apply_naming_tokens(directory, values):
+    """
+    rename the files and directories of a directory containing naming tokens, deepest first
+    """
+    paths = []
+    for root, dirs, files in walk(directory):
+        paths += [os.path.join(root, name) for name in dirs + files]
+    for path in sorted(paths, key=lambda p: p.count(os.sep), reverse=True):
+        name = os.path.basename(path)
+        new_name = replace_tokens(name, values)
+        if new_name != name:
+            os.rename(path, os.path.join(os.path.dirname(path), new_name))

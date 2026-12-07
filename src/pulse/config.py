@@ -16,3 +16,6 @@ default_product = "main"
 work_product = "work"
 # names reserved for inputs directories and for product directories
 reserved_names = (work_input_dir, work_product)
+# tokens replaced in the files and directories names of a template, at the first checkout of a resource :
+# __entity___rig.blend becomes anna_rig.blend for anna-rig
+naming_tokens = {"__entity__": "entity", "__type__": "resource_type"}

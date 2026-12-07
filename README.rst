@@ -123,14 +123,20 @@ publish (``publish(keep_products=False)`` to start empty). ``status()`` compares
 previous version checksums, and ``publish()`` returns the version with ``unchanged_products``: the products
 identical to the previous version, ie: kept but not exported again.
 
-**Expected and empty products.** The expected products of a resource are the products of the last version
-of its template : its own template (``create_resource(uri, source_resource=template)``), or the project
-template of its resource type (``_template-{type}``, see ``create_template``). Publishing a new template
-version changes them for every resource using it, existing ones included. A publish fails if an expected
-product is missing or a product is empty, unless ``publish(allow_incomplete=True)``. As the first checkout
-of a resource copies the template products, a template should have empty products (published with
-``allow_incomplete=True``) : the new resources get empty products to fill, and can't be published until
-they are exported.
+**Templates.** The template of a resource is the template it was created from
+(``create_resource(uri, source_resource=template)``), or the project template of its resource type
+(``_template-{type}``, see ``create_template``). A source resource which is not a template only gives the
+starting work files. The first checkout of a resource copies the template work files and products, so a
+resource can start with real content (ie: a placeholder rig, so the animation can start in parallel). In
+the files and directories names, ``__entity__`` and ``__type__`` are replaced : ``__entity___rig.blend``
+becomes ``anna_rig.blend`` for ``anna-rig``.
+
+**Expected products and files.** The template defines what a publish must contain : the products of its
+last version, and their files (named for the resource). Publishing a new template version changes them for
+every resource using it, existing ones included. A publish fails if an expected product or file is missing,
+or a product is empty, unless ``publish(allow_incomplete=True)``. It also fails if a product file is still
+identical to its template file (same checksum), so placeholders are not published by mistake, unless
+``publish(allow_template_content=True)``.
 
 **Omitted versions.** ``version.set_omitted()`` hides a broken version from the "last" resolution, and
 ``set_omitted(False)`` restores it. The inputs which already use it keep it. New versions are numbered after
