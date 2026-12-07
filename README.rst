@@ -118,10 +118,12 @@ Production rules
 **Lock.** A checkout locks the resource for its user (``checkout(lock=False)`` to skip it), trashing the
 work area releases the lock. Someone else can't check out or publish a locked resource.
 
-**Products kept.** A new version starts with a copy of the previous products, at checkout and after a
-publish (``publish(keep_products=False)`` to start empty) : to make a product, the artist overwrites the
-existing files, which keeps the naming convention for free. ``status()`` compares the products to the
-previous version checksums.
+**Products emptied.** A publish empties the work area products : the next version starts empty, so every
+version is a fresh export. ``publish(keep_products=True)`` keeps a copy of them, and
+``work.restore_products(products=None, version="last")`` brings them back after a publish (ie: the artist
+changes his mind). A checkout restores the products only from the template content (the version 0, or the
+template), ``checkout(restore_products="last")`` restores the checked out version products. ``status()``
+reports the products files added or edited since the previous version.
 
 **Unchanged products.** A publish fails if a product is identical to the previous version (same files and
 same frozen inputs), unless ``publish(allow_unchanged_products=True)``, ie: the ld product is not generated
@@ -130,13 +132,15 @@ changed. A product exported again with the same bytes but new inputs (ie: new te
 changed too. ``version.products_origin`` gives the version which really produced each product : an
 unchanged product keeps the version it comes from.
 
-**Templates.** The template of a resource is the template it was created from
+**Templates and version 0.** The template of a resource is the template it was created from
 (``create_resource(uri, source_resource=template)``), or the project template of its resource type
 (``_template-{type}``, see ``create_template``). A source resource which is not a template only gives the
-starting work files. The first checkout of a resource copies the template work files and products, so a
-resource can start with real content (ie: a placeholder rig, so the animation can start in parallel). In
-the files and directories names, ``__entity__`` and ``__type__`` are replaced : ``__entity___rig.blend``
-becomes ``anna_rig.blend`` for ``anna-rig``.
+starting work files. Creating a resource publishes its **version 0** from the last template version
+(``create_resource(uri, publish_template=False)`` to skip it) : its products can be used as inputs right away
+(ie: a placeholder rig, so the animation can start in parallel), ``version.from_template`` gives the template
+version, and a version 0 means nothing has been published yet. The first checkout starts from it. In the
+files and directories names, ``__entity__`` and ``__type__`` are replaced : ``__entity___rig.blend`` becomes
+``anna_rig.blend`` for ``anna-rig``. ``resource.get_last_version()`` returns None when there's no version.
 
 **Expected products and files.** The template defines what a publish must contain : the products of its
 last version, and their files (named for the resource). Publishing a new template version changes them for

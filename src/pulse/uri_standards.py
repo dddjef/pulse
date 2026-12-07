@@ -60,7 +60,7 @@ def convert_from_dict(uri_dict):
     :return: uri string
     """
     uri = uri_dict["entity"] + "-" + uri_dict['resource_type']
-    if 'version' in uri_dict and uri_dict['version']:
+    if 'version' in uri_dict and uri_dict['version'] not in (None, ""):
         uri += "@" + str(uri_dict['version'])
     if 'subpath' in uri_dict and uri_dict['subpath']:
         if uri_dict['subpath'].startswith("/"):

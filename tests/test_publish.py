@@ -39,7 +39,7 @@ class TestVersions(PublishTestCase):
         work = self.prj.create_resource("anna-mdlx").checkout()
         self.publish_new_file(work, "a.txt")
         anna_mdl = self.prj.create_resource("anna-mdl")
-        self.assertEqual(anna_mdl.get_last_version(), 0)
+        self.assertIsNone(anna_mdl.get_last_version())
         # and the checkout of the unpublished resource works
         self.assertEqual(anna_mdl.checkout().version, 1)
 
@@ -69,7 +69,7 @@ class TestPublishRobustness(PublishTestCase):
             with self.assertRaises(IOError):
                 work.publish()
 
-        self.assertEqual(resource.get_last_version(), 0)
+        self.assertIsNone(resource.get_last_version())
         self.assertEqual(work.version, 1)
         # the retry succeeds, even if the repository already contains a partial upload
         published = work.publish()

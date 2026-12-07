@@ -174,17 +174,19 @@ class TestResources(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(froga_mdl_work.directory, "mdl.blend")))
         self.assertTrue(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "mdl.abc")))
 
-        # assert template products state are restored after commit, when products are not kept
+        # assert template products state are restored after commit, on demand
         os.remove(os.path.join(froga_mdl_work.product_directory, "abc", "mdl.abc"))
         utils.add_file_to_directory(os.path.join(froga_mdl_work.product_directory, "abc"), "extra.abc")
-        froga_mdl_work.publish(keep_products=False, allow_incomplete=True)   # the template file mdl.abc is removed
+        froga_mdl_work.publish(restore_template_products=True, allow_incomplete=True)   # mdl.abc is removed
         self.assertFalse(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "extra.abc")))
         self.assertTrue(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "mdl.abc")))
 
-        # assert the last products are restored after checkout by default
+        # assert the products are not restored after checkout by default, and the last ones on demand
         froga_mdl_work.trash()
-        self.assertFalse(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "mdl.abc")))
         froga_mdl_work = froga_mdl.checkout()
+        self.assertFalse(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc")))
+        froga_mdl_work.trash()
+        froga_mdl_work = froga_mdl.checkout(restore_products="last")
         self.assertTrue(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "extra.abc")))
 
         # and the template products on demand
@@ -368,7 +370,7 @@ class TestResources(unittest.TestCase):
     def test_complete_scenario(self):
         # create a resource based on this template
         anna_mdl_resource = self.prj.create_resource("ch_anna-modeling")
-        self.assertEqual(anna_mdl_resource.get_last_version(), 0)
+        self.assertIsNone(anna_mdl_resource.get_last_version())
 
         # checkout, and check directories are created
         anna_mdl_work = anna_mdl_resource.checkout()
@@ -398,7 +400,7 @@ class TestResources(unittest.TestCase):
         self.assertEqual(anna_mdl_resource.get_last_version(), 2)
         # create a new resource
         anna_srf_resource = self.prj.create_resource("ch_anna-surfacing")
-        self.assertEqual(anna_srf_resource.get_last_version(), 0)
+        self.assertIsNone(anna_srf_resource.get_last_version())
         anna_srf_work = anna_srf_resource.checkout()
         anna_srf_work.add_input("ch_anna-modeling/abc")
         self.assertTrue(os.path.exists(os.path.join(anna_srf_work.input_directory, "ch_anna-modeling~abc/test.abc")))
@@ -819,7 +821,7 @@ class TestResources(unittest.TestCase):
         resource_model_b = proj_b.get_resource("joe-model")
 
         # Ensure publish from another user increment the last version for every one
-        self.assertEqual(resource_model_b.get_last_version(), 0)
+        self.assertIsNone(resource_model_b.get_last_version())
         work_model_a.publish()
         resource_model_b.db_read()
         self.assertEqual(resource_model_b.get_last_version(), 1)

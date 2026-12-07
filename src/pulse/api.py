@@ -207,6 +207,7 @@ class PublishedVersion(PulseDbObject, LocalProduct):
             'products_inputs': {},
             'product_files': {},
             'products_origin': {},
+            'from_template': None,
             'omitted': False
         }
         LocalProduct.__init__(self)
@@ -238,6 +239,13 @@ class PublishedVersion(PulseDbObject, LocalProduct):
         keeps the version it comes from.
         """
         return self._storage_vars["products_origin"]
+
+    @property
+    def from_template(self):
+        """
+        for the version 0 : the template version it has been created from. None for a published version.
+        """
+        return self._storage_vars["from_template"]
 
     @property
     def omitted(self):
@@ -968,13 +976,14 @@ class WorkArea(LocalProduct):
         self.version = work_data["version"]
         return self
 
-    def publish(self, comment="", restore_template_products=True, keep_products=True, allow_incomplete=False,
+    def publish(self, comment="", restore_template_products=False, keep_products=False, allow_incomplete=False,
                 allow_template_content=False, allow_unchanged_products=False):
         """
         commit the work to the repository, and publish it to the database
 
         :param comment: a user comment string
-        :param keep_products: the next version starts with a copy of the published products (default)
+        :param keep_products: the next version starts with a copy of the published products. By default it starts
+            empty, WorkArea.restore_products can bring them back.
         :param restore_template_products: if the products are not kept, restore the template products
         :param allow_incomplete: publish even if a product is empty, or an expected product or file is missing
         :param allow_template_content: publish even if products files are still identical to the template files
@@ -992,7 +1001,7 @@ class WorkArea(LocalProduct):
 
         # check the work is up to date
         last_version = self.resource.get_last_version(include_omitted=True)
-        expected_version = last_version + 1
+        expected_version = 1 if last_version is None else last_version + 1
         if not self.version == expected_version:
             raise PulseVersionConflict("Your version is deprecated, it should be based on " + str(last_version))
 
@@ -1156,7 +1165,7 @@ class WorkArea(LocalProduct):
         return dict(previous_version.product_files) if previous_version else {}
 
     def _get_previous_version(self):
-        if not self.version or self.version < 2:
+        if not self.version or self.version < 1:
             return None
         try:
             return self.resource.get_commit(self.version - 1)
@@ -1191,6 +1200,28 @@ class WorkArea(LocalProduct):
             previous_origin = self.resource.get_commit(self.version - 1).products_origin
         return {product: previous_origin.get(product, self.version - 1) if product in unchanged_products
                 else self.version for product in product_names}
+
+    def restore_products(self, products=None, version="last"):
+        """
+        restore products of a published version of the resource in the work area (ie: after a publish which emptied
+        the products). The restored files overwrite the work area ones.
+
+        :param products: list of product names, all the version products by default
+        :param version: the version to restore from, the last one by default
+        :return: the list of restored products
+        """
+        source = self.resource.get_commit(version)
+        available = [p for p in source.products if p != cfg.work_product]
+        products = available if products is None else list(products)
+        for product in products:
+            if product not in available:
+                raise PulseError("no product " + product + " in " + source.uri)
+        for product in products:
+            source.download(destination_folder=os.path.join(self.product_directory, product), subpath=product,
+                            resolve_conflict="theirs")
+        fu.lock_directory_content(self.product_directory, lock=False)
+        self.link_all_product_inputs()
+        return products
 
     def _copy_products(self, source_directory):
         """
@@ -1239,9 +1270,9 @@ class WorkArea(LocalProduct):
 
             source_resource = self.resource.get_template()
 
-            # If resource not found, raise missing
-            if not source_resource:
-                raise PulseDatabaseMissingObject(f"No template found for " + self.resource.resource_type)
+            # If resource not found, or without version, raise missing
+            if not source_resource or source_resource.get_last_version() is None:
+                raise PulseDatabaseMissingObject(f"No template version found for " + self.resource.resource_type)
 
             self.trash_products_content()
 
@@ -1379,9 +1410,12 @@ class WorkArea(LocalProduct):
             fu.read_data(self.data_file)["work_files"]
         )
 
+        # products files added or edited since the previous version. A version starts with empty products, so a
+        # missing product file is not a change
         products_diff = fu.compare_directory_content(self._get_product_files(), self._get_previous_product_files())
         for relative_path, change in products_diff.items():
-            diff["product-" + relative_path] = change
+            if change != "removed":
+                diff["product-" + relative_path] = change
         return diff
 
 
@@ -1431,13 +1465,14 @@ class Resource(PulseDbObject):
 
     def get_last_version(self, product_name=None, include_omitted=False):
         """
-        return the last published version number, 0 if nothing is published.
+        return the last published version number, None if there's no version. The version 0 is created from the
+        template with the resource : it means nothing has been published yet.
         Omitted versions are skipped, unless include_omitted is True (ie: to number a new version).
         If a product is given, return the last version containing it.
         """
         versions = self.list_versions()
         if include_omitted:
-            return versions[-1] if versions else 0
+            return versions[-1] if versions else None
         for version in reversed(versions):
             commit = self.get_commit(version)
             if commit.omitted:
@@ -1445,7 +1480,7 @@ class Resource(PulseDbObject):
             if product_name and product_name != cfg.work_product and product_name not in commit.products:
                 continue
             return version
-        return 0
+        return None
 
     def get_template(self):
         """
@@ -1476,7 +1511,7 @@ class Resource(PulseDbObject):
         if not template:
             return None
         last_version = template.get_last_version()
-        if not last_version:
+        if last_version is None:
             return None
         return template.get_commit(last_version)
 
@@ -1524,6 +1559,57 @@ class Resource(PulseDbObject):
         self._storage_vars["resource_template"] = template_uri
         self.db_create()
 
+    def publish_from_template(self):
+        """
+        create the version 0 of the resource from the last version of its template : its work files and products,
+        named for the resource. The products can be used as inputs right away (ie: a placeholder rig, so the
+        animation can start), and the first checkout starts from it. Return None if there's no template.
+        """
+        template_version = self.get_template_version()
+        if not template_version:
+            return None
+        values = self.naming_values
+        published_version = PublishedVersion(self, 0)
+        repository = self.project.cnx.repositories[template_version.resource.repository]
+        with tempfile.TemporaryDirectory() as temp_directory:
+            work_directory = os.path.join(temp_directory, "work")
+            products_directory = os.path.join(temp_directory, "products")
+            os.makedirs(work_directory)
+            repository.download_work(self.project.name, template_version.uri, work_directory)
+            for rel_dir in template_version.work_directories:
+                os.makedirs(os.path.join(work_directory, rel_dir[1:]), exist_ok=True)
+            template_version.download(destination_folder=products_directory, resolve_conflict="theirs")
+            fu.lock_directory_content(temp_directory, lock=False)
+            fu.apply_naming_tokens(work_directory, values)
+            fu.apply_naming_tokens(products_directory, values)
+
+            work_files = fu.get_file_list(work_directory)
+            product_files = fu.get_file_list(products_directory)
+            self.project.cnx.repositories[self.repository].upload_resource_commit(
+                self.project.name, published_version.uri, work_directory, work_files, products_directory,
+                product_files)
+            product_directories = fu.get_directory_list(products_directory)
+            work_directories = fu.get_directory_list(work_directory)
+
+        products_inputs = {fu.replace_tokens(product, values): inputs
+                           for product, inputs in template_version.products_inputs.items()}
+        products = {d.split("/")[1] for d in product_directories if d.count("/") == 1}
+        dependencies = []
+        WorkArea._register_dependencies(self, published_version.uri, template_version.work_inputs, products_inputs,
+                                        dependencies)
+        published_version._storage_vars["from_template"] = template_version.uri
+        published_version.create(
+            files=work_files,
+            work_directories=work_directories,
+            product_directories=product_directories,
+            comment="created from " + template_version.uri,
+            work_inputs=template_version.work_inputs,
+            products_inputs=products_inputs,
+            product_files=product_files,
+            products_origin={product: 0 for product in products}
+        )
+        return published_version
+
     def get_products_directory(self, version_index):
         """
         return products filepath of the given resource version
@@ -1566,7 +1652,10 @@ class Resource(PulseDbObject):
             instance_type = str
         if isinstance(version_name, instance_type):
             if version_name == "last":
-                return self.get_last_version()
+                last_version = self.get_last_version()
+                if last_version is None:
+                    raise PulseMissingNode("no published version for " + self.uri)
+                return last_version
             else:
                 try:
                     return int(version_name)
@@ -1595,14 +1684,16 @@ class Resource(PulseDbObject):
         except PulseError:
             return None
 
-    def checkout(self, index="last", restore_products="last", resolve_conflict="error", lock=True):
+    def checkout(self, index="last", restore_products="auto", resolve_conflict="error", lock=True):
         """
         Download the resource work files in the user work space.
         Download related dependencies if they are not available in user products space
         If the incoming work have input product, those product can be in conflict with local product, by default the
         checkout process will fail with no consequence.
-        :param restore_products: could be : none, template, or last (default). "last" restores the products of the
-            checked out version, or the template products for a first checkout.
+        :param restore_products: could be : auto (default), none, template, or last. "auto" restores the products
+            only from the template content : the version 0, or the template for a resource without version 0.
+            "last" restores the products of the checked out version. WorkArea.restore_products can restore them
+            later.
         :param lock: lock the resource for the current user (default). Raise PulseResourceLocked if someone
             else holds the lock.
         To checkout in another place than the user sandbox (ie: a publishing tool), use Project.set_local_roots
@@ -1628,12 +1719,12 @@ class Resource(PulseDbObject):
 
         # create the work object, numbered after all versions, omitted ones included
         last_version = self.get_last_version(include_omitted=True)
-        work.version = last_version + 1
+        work.version = 1 if last_version is None else last_version + 1
         source_resource = None
         source_commit = None
 
         # if it's an initial checkout, try to get data from source resource or template. Else, create empty folders
-        if last_version == 0:
+        if last_version is None:
             # if a source resource is given, get its template
             if self.resource_template:
                 source_resource = self.project.get_resource(self.resource_template)
@@ -1650,11 +1741,13 @@ class Resource(PulseDbObject):
                             raise PulseDatabaseMissingObject(f"Database object not found.")
                         
                         source_commit = source_resource.get_commit("last")
-                except PulseDatabaseMissingObject:
-                    pass
+                except (PulseDatabaseMissingObject, PulseMissingNode):
+                    # no template, or a template without version
+                    source_resource = None
+                    source_commit = None
 
         # else get the resource commit
-        elif index == "last" and not self.get_last_version():
+        elif index == "last" and self.get_last_version() is None:
             # every version is omitted : start from an empty work
             source_resource = None
         else:
@@ -1682,6 +1775,13 @@ class Resource(PulseDbObject):
 
         work.write()
         # recreate last commit products from known template or from last commit
+        if restore_products == "auto":
+            if source_resource is not self:
+                restore_products = "template"
+            elif source_commit and source_commit.version == 0:
+                restore_products = "last"
+            else:
+                restore_products = "none"
         if restore_products == "last" and source_resource is not self:
             # first checkout : no previous version of this resource, restore the template products
             restore_products = "template"
@@ -1884,7 +1984,7 @@ class Project(PulseDbObject):
 
         if not uri_dict['version'] or uri_dict['version'] == "last":
             last_version = resource.get_last_version(product_name)
-            if not last_version:
+            if last_version is None:
                 raise PulseMissingNode("No published version found for :" + uri_string)
             return resource.get_commit(last_version)
 
@@ -2059,13 +2159,15 @@ class Project(PulseDbObject):
         uri = uri_standards.convert_from_dict({"entity": cfg.template_name, "resource_type": resource_type})
         return self.create_resource(uri, repository,  source_resource)
 
-    def create_resource(self, uri, repository=None, source_resource=None):
+    def create_resource(self, uri, repository=None, source_resource=None, publish_template=True):
         """
         create a new project's resource
 
         :param uri: uri of this new resource
         :param repository: a pulse Repository, if None, the project default repository is used
         :param source_resource: if given the resource content will be initialized with the given resource
+        :param publish_template: create the version 0 from the resource template (default), see
+            Resource.publish_from_template
         :return: the created resource object
         """
 
@@ -2086,6 +2188,8 @@ class Project(PulseDbObject):
             template_uri = source_resource.uri
 
         resource.create(repository, template_uri)
+        if publish_template:
+            resource.publish_from_template()
 
         return resource
 

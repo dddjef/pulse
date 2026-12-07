@@ -164,18 +164,30 @@ class TestProducts(RulesTestCase):
         self.assertIn("ld", str(error.exception))
         self.assertIn("abc", work.publish(allow_incomplete=True).products)
 
-    def test_products_are_kept_from_a_version_to_the_next(self):
-        rig, rig_v1 = self.publish_textures() and self.publish_rig()
+    def test_products_are_emptied_at_publish(self):
+        self.publish_textures()
+        rig, rig_v1 = self.publish_rig()
+        self.assertEqual(rig.get_products(include_empty=True), ["ld"])   # only the inputs declaration is left
+        self.assertEqual(rig.get_products(), [])
+        # nothing changed since the publish
+        self.assertFalse(rig.status())
+        with self.assertRaises(PulseError):
+            rig.publish()
+
+    def test_products_kept_and_unchanged(self):
+        self.publish_textures()
+        rig = self.prj.create_resource("anna-rig").checkout()
+        rig.add_input("anna-tex/ld", input_name="tex_ld")
+        write(os.path.join(rig.directory, "anna_rig.blend"), "v1")
+        write(os.path.join(rig.add_product("ld", inputs=["tex_ld"]), "rig.blend"), "inputs/tex_ld/diffuse.png")
+        rig.publish(keep_products=True)
         kept = os.path.join(rig.get_product_path("ld"), "rig.blend")
         self.assertEqual(read(kept), "inputs/tex_ld/diffuse.png")
         self.assertTrue(os.stat(kept).st_mode & stat.S_IWUSR)
         # the inputs links are rebuilt, not copied
         self.assertEqual(read(os.path.join(rig.get_product_path("ld"), cfg.work_input_dir, "tex_ld", "diffuse.png")),
                          "tex v1 ld")
-        # nothing changed since the publish
         self.assertFalse(rig.status())
-        with self.assertRaises(PulseError):
-            rig.publish()
 
         # a work change only : the kept product is identical to the previous version, it's an error
         write(os.path.join(rig.directory, "anna_rig.blend"), "edited")
@@ -188,11 +200,24 @@ class TestProducts(RulesTestCase):
         self.assertEqual(rig_v2.unchanged_products, ["ld"])
         self.assertEqual(rig_v2.products_origin, {"ld": 1})
 
-        # the product is overwritten for the next version : its origin is the new version
-        write(os.path.join(rig.get_product_path("ld"), "rig.blend"), "inputs/tex_ld/diffuse.png v3")
-        rig_v3 = rig.publish()
-        self.assertEqual(rig_v3.unchanged_products, [])
-        self.assertEqual(rig_v3.products_origin, {"ld": 3})
+    def test_restore_products_after_a_publish(self):
+        """the artist changes his mind after a publish which emptied the products"""
+        work = self.prj.create_resource("anna-mdl").checkout()
+        write(os.path.join(work.directory, "mdl.blend"), "1")
+        write(os.path.join(work.add_product("abc"), "mdl.abc"), "abc v1")
+        write(os.path.join(work.add_product("ld"), "mdl.abc"), "ld v1")
+        work.publish()
+        self.assertEqual(work.restore_products(["ld"]), ["ld"])
+        self.assertEqual(read(os.path.join(work.get_product_path("ld"), "mdl.abc")), "ld v1")
+        self.assertFalse(os.path.exists(work.get_product_path("abc")))
+        # only the abc product is exported again
+        write(os.path.join(work.add_product("abc"), "mdl.abc"), "abc v2")
+        v2 = work.publish(allow_unchanged_products=True)
+        self.assertEqual(v2.products_origin, {"abc": 2, "ld": 1})
+        # all the products by default
+        self.assertEqual(sorted(work.restore_products()), ["abc", "ld"])
+        with self.assertRaises(PulseError):
+            work.restore_products(["hd"])
 
     def test_product_with_new_inputs_is_a_change(self):
         """the rig is exported again with the same bytes, but it now uses the textures v2 through inputs/"""
@@ -201,6 +226,7 @@ class TestProducts(RulesTestCase):
         self.publish_textures("tex v2")
         rig.update_input("tex_ld")
         write(os.path.join(rig.directory, "anna_rig.blend"), "new textures")
+        write(os.path.join(rig.get_product_path("ld"), "rig.blend"), "inputs/tex_ld/diffuse.png")
         rig_v2 = rig.publish()
         self.assertEqual(rig_v2.unchanged_products, [])
         self.assertEqual(rig_v2.products_origin, {"ld": 2})
@@ -209,10 +235,10 @@ class TestProducts(RulesTestCase):
         work = self.prj.create_resource("anna-mdl").checkout()
         write(os.path.join(work.directory, "mdl.blend"), "1")
         write(os.path.join(work.add_product("abc"), "mdl.abc"))
-        work.publish()
+        work.publish(keep_products=True)
         for content in ("2", "3"):
             write(os.path.join(work.directory, "mdl.blend"), content)
-            v = work.publish(allow_unchanged_products=True)
+            v = work.publish(allow_unchanged_products=True, keep_products=True)
         self.assertEqual(v.version, 3)
         self.assertEqual(self.prj.get_published_version("anna-mdl@3").products_origin, {"abc": 1})
 
@@ -268,9 +294,34 @@ class TestTemplateContent(RulesTestCase):
         self.assertEqual(sorted(work.resource.get_template_files()), ["/ld/anna_rig.blend",
                                                                       "/ld/textures/anna_diffuse.png"])
 
+    def test_version_0_is_created_from_the_template(self):
+        self.publish_template()
+        rig = self.prj.create_resource("anna-rig")
+        v0 = self.prj.get_published_version("anna-rig@0")
+        self.assertEqual(v0.from_template, "_template-rig@1")
+        self.assertEqual(sorted(v0.product_files), ["/ld/anna_rig.blend", "/ld/textures/anna_diffuse.png"])
+        self.assertEqual(v0.products_origin, {"ld": 0})
+        # the animation can take the placeholder rig right away
+        anim = self.prj.create_resource("sh010-anim").checkout()
+        anim.add_input("anna-rig/ld")
+        self.assertEqual(anim.get_inputs(), {"anna-rig/ld": "anna-rig@0/ld"})
+        self.assertEqual(read(os.path.join(anim.input_directory, "anna-rig~ld", "anna_rig.blend")), "placeholder rig")
+        # the first checkout starts from the version 0, as version 1
+        work = rig.checkout()
+        self.assertEqual(work.version, 1)
+        self.assertEqual(read(os.path.join(work.directory, "anna_rig.blend")), "template scene")
+
+    def test_no_version_0_without_template_or_on_demand(self):
+        self.assertIsNone(self.prj.create_resource("anna-mdl").get_last_version())
+        self.publish_template()
+        self.assertIsNone(self.prj.create_resource("bob-rig", publish_template=False).get_last_version())
+
     def test_template_content_is_not_published_by_mistake(self):
         self.publish_template()
         work = self.checkout_anna_rig()
+        with self.assertRaises(PulseError):
+            work.publish()       # no change since the version 0
+        write(os.path.join(work.directory, "anna_rig.blend"), "anna scene")
         with self.assertRaises(PulseError) as error:
             work.publish()
         self.assertIn("/ld/anna_rig.blend", str(error.exception))
@@ -285,12 +336,6 @@ class TestTemplateContent(RulesTestCase):
 
         write(os.path.join(work.get_product_path("ld"), "textures", "anna_diffuse.png"), "anna texture")
         self.assertEqual(work.publish().version, 1)
-
-    def test_placeholders_published_on_purpose(self):
-        """the rigging publishes the template rig right away, so the animation can start"""
-        self.publish_template()
-        work = self.checkout_anna_rig()
-        self.assertEqual(work.publish(allow_template_content=True).version, 1)
 
     def test_missing_expected_file(self):
         self.publish_template()
