@@ -186,7 +186,7 @@ class TestPublishAndConsume(ProductsTestCase):
         rig_work, rig_v1 = self.publish_rig_ld()
         # the surfacing publishes new textures
         write(os.path.join(self.tex_work.add_product("ld"), "diffuse.png"), "tex ld v2")
-        tex_v2 = self.tex_work.publish()
+        tex_v2 = self.tex_work.publish(allow_unchanged_products=True)   # hd is not generated again
         self.assertEqual(tex_v2.version, 2)
 
         rig_work.update_input("tex_ld")

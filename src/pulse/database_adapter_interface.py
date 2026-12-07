@@ -46,6 +46,7 @@ class PulseDatabase:
             "product_directories LONGTEXT",
             "products_inputs LONGTEXT",
             "product_files LONGTEXT",
+            "products_origin LONGTEXT",
             "omitted BOOLEAN"
         ],
         'PendingVersion': [

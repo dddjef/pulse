@@ -177,11 +177,54 @@ class TestProducts(RulesTestCase):
         with self.assertRaises(PulseError):
             rig.publish()
 
-        # a work change only : the kept product is reported as unchanged
+        # a work change only : the kept product is identical to the previous version, it's an error
         write(os.path.join(rig.directory, "anna_rig.blend"), "edited")
-        rig_v2 = rig.publish()
+        with self.assertRaises(PulseError) as error:
+            rig.publish()
+        self.assertIn("products identical to the previous version : ld", str(error.exception))
+
+        # unless it's on purpose : the product keeps the version it comes from
+        rig_v2 = rig.publish(allow_unchanged_products=True)
         self.assertEqual(rig_v2.unchanged_products, ["ld"])
-        self.assertIn("ld", rig_v2.products)
+        self.assertEqual(rig_v2.products_origin, {"ld": 1})
+
+        # the product is overwritten for the next version : its origin is the new version
+        write(os.path.join(rig.get_product_path("ld"), "rig.blend"), "inputs/tex_ld/diffuse.png v3")
+        rig_v3 = rig.publish()
+        self.assertEqual(rig_v3.unchanged_products, [])
+        self.assertEqual(rig_v3.products_origin, {"ld": 3})
+
+    def test_product_with_new_inputs_is_a_change(self):
+        """the rig is exported again with the same bytes, but it now uses the textures v2 through inputs/"""
+        self.publish_textures("tex v1")
+        rig, rig_v1 = self.publish_rig()
+        self.publish_textures("tex v2")
+        rig.update_input("tex_ld")
+        write(os.path.join(rig.directory, "anna_rig.blend"), "new textures")
+        rig_v2 = rig.publish()
+        self.assertEqual(rig_v2.unchanged_products, [])
+        self.assertEqual(rig_v2.products_origin, {"ld": 2})
+
+    def test_unchanged_product_origin_goes_back_to_the_real_origin(self):
+        work = self.prj.create_resource("anna-mdl").checkout()
+        write(os.path.join(work.directory, "mdl.blend"), "1")
+        write(os.path.join(work.add_product("abc"), "mdl.abc"))
+        work.publish()
+        for content in ("2", "3"):
+            write(os.path.join(work.directory, "mdl.blend"), content)
+            v = work.publish(allow_unchanged_products=True)
+        self.assertEqual(v.version, 3)
+        self.assertEqual(self.prj.get_published_version("anna-mdl@3").products_origin, {"abc": 1})
+
+    def test_partially_modified_product_is_a_change(self):
+        """overwriting one image of a sequence is a change of the product"""
+        work = self.prj.create_resource("sh010-comp").checkout()
+        write(os.path.join(work.directory, "comp.nk"))
+        for frame in range(1001, 1004):
+            write(os.path.join(work.add_product("exr"), "comp.%d.exr" % frame), "v1")
+        work.publish()
+        write(os.path.join(work.get_product_path("exr"), "comp.1002.exr"), "v2 fixed")
+        self.assertEqual(work.publish().products_origin, {"exr": 2})
 
     def test_products_not_kept_on_demand(self):
         work = self.prj.create_resource("anna-mdl").checkout()

@@ -151,7 +151,7 @@ class TestMasterAndShots(WorkProductTestCase):
         self.master_work.publish()
         shot_work.update_input("seq010-master/work")
         self.assertEqual(read(master_file), "master v2")
-        write(os.path.join(shot_work.output_directory, "main", "lights.usda"))
+        write(os.path.join(shot_work.output_directory, "main", "lights.usda"), "lights from master v2")
         shot_v2 = shot_work.publish()
         self.assertEqual(shot_v2.work_inputs, {"seq010-master/work": "seq010-master@2/work"})
 

@@ -119,9 +119,16 @@ Production rules
 work area releases the lock. Someone else can't check out or publish a locked resource.
 
 **Products kept.** A new version starts with a copy of the previous products, at checkout and after a
-publish (``publish(keep_products=False)`` to start empty). ``status()`` compares the products to the
-previous version checksums, and ``publish()`` returns the version with ``unchanged_products``: the products
-identical to the previous version, ie: kept but not exported again.
+publish (``publish(keep_products=False)`` to start empty) : to make a product, the artist overwrites the
+existing files, which keeps the naming convention for free. ``status()`` compares the products to the
+previous version checksums.
+
+**Unchanged products.** A publish fails if a product is identical to the previous version (same files and
+same frozen inputs), unless ``publish(allow_unchanged_products=True)``, ie: the ld product is not generated
+again for a minor change of the hd one. A product with one file overwritten (ie: one image of a sequence)
+changed. A product exported again with the same bytes but new inputs (ie: new textures behind ``inputs/``)
+changed too. ``version.products_origin`` gives the version which really produced each product : an
+unchanged product keeps the version it comes from.
 
 **Templates.** The template of a resource is the template it was created from
 (``create_resource(uri, source_resource=template)``), or the project template of its resource type

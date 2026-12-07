@@ -206,6 +206,7 @@ class PublishedVersion(PulseDbObject, LocalProduct):
             'product_directories': [],
             'products_inputs': {},
             'product_files': {},
+            'products_origin': {},
             'omitted': False
         }
         LocalProduct.__init__(self)
@@ -229,6 +230,14 @@ class PublishedVersion(PulseDbObject, LocalProduct):
         Repository adapters can use the checksums to avoid storing the same file twice.
         """
         return self._storage_vars["product_files"]
+
+    @property
+    def products_origin(self):
+        """
+        the version which really produced each product : {product: version}. A product published unchanged
+        keeps the version it comes from.
+        """
+        return self._storage_vars["products_origin"]
 
     @property
     def omitted(self):
@@ -318,7 +327,7 @@ class PublishedVersion(PulseDbObject, LocalProduct):
         return self.products_inputs.get(product_name, {})
 
     def create(self, files, work_directories, product_directories, comment, work_inputs, products_inputs=None,
-               product_files=None):
+               product_files=None, products_origin=None):
         self._storage_vars["files"] = files
         self._storage_vars["work_directories"] = work_directories
         self._storage_vars["product_directories"] = product_directories
@@ -326,6 +335,7 @@ class PublishedVersion(PulseDbObject, LocalProduct):
         self._storage_vars["work_inputs"] = work_inputs
         self._storage_vars["products_inputs"] = products_inputs or {}
         self._storage_vars["product_files"] = product_files or {}
+        self._storage_vars["products_origin"] = products_origin or {}
         self.db_create()
 
     def get_dependencies(self):
@@ -959,7 +969,7 @@ class WorkArea(LocalProduct):
         return self
 
     def publish(self, comment="", restore_template_products=True, keep_products=True, allow_incomplete=False,
-                allow_template_content=False):
+                allow_template_content=False, allow_unchanged_products=False):
         """
         commit the work to the repository, and publish it to the database
 
@@ -969,8 +979,10 @@ class WorkArea(LocalProduct):
         :param allow_incomplete: publish even if a product is empty, or an expected product or file is missing
         :param allow_template_content: publish even if products files are still identical to the template files
             (ie: placeholders published on purpose so other departments can start)
+        :param allow_unchanged_products: publish even if products are identical to the previous version (ie: the ld
+            product is not generated again for a minor change of the hd one). Their origin version is kept.
         :return: the created commit object. Its unchanged_products attribute lists the products identical
-            to the previous version (ie: kept products which have not been exported again)
+            to the previous version, published with allow_unchanged_products
         """
         self._check_exists_in_user_workspace()
         # check current the user permission
@@ -1021,6 +1033,11 @@ class WorkArea(LocalProduct):
             product_name: {name: work_inputs[name] for name in names}
             for product_name, names in declarations.items() if product_name in product_names
         }
+        product_files = self._get_product_files()
+        unchanged_products = self._get_unchanged_products(product_files, product_names, products_inputs)
+        if unchanged_products and not allow_unchanged_products:
+            raise PulseError("products identical to the previous version : " + ", ".join(unchanged_products)
+                             + " (use allow_unchanged_products=True to publish them anyway)")
 
         # check all inputs are registered
         for input_name, input_uri in self.get_inputs().items():
@@ -1038,7 +1055,6 @@ class WorkArea(LocalProduct):
         try:
             # upload work files and products to the repository
             work_files = fu.get_file_list(self.directory, [cfg.work_output_dir, cfg.work_input_dir])
-            product_files = self._get_product_files()
             self.project.cnx.repositories[self.resource.repository].upload_resource_commit(
                 self.project.name,
                 published_version.uri,
@@ -1058,7 +1074,8 @@ class WorkArea(LocalProduct):
                 comment=comment,
                 work_inputs=work_inputs,
                 products_inputs=products_inputs,
-                product_files=product_files
+                product_files=product_files,
+                products_origin=self._get_products_origin(product_names, unchanged_products)
             )
         except Exception:
             for dependency_uri in registered_dependencies:
@@ -1070,8 +1087,7 @@ class WorkArea(LocalProduct):
         finally:
             self.project.cnx.db.delete(self.project.name, "PendingVersion", published_version.uri)
 
-        # products identical to the previous version
-        published_version.unchanged_products = self._get_unchanged_products(product_files, product_names)
+        published_version.unchanged_products = unchanged_products
 
         # remove work product data
         os.remove(self.pulse_product_data_file)
@@ -1136,23 +1152,45 @@ class WorkArea(LocalProduct):
         """
         return the products files of the previous version, the base of this work area
         """
-        if not self.version or self.version < 2:
-            return {}
-        try:
-            return dict(self.resource.get_commit(self.version - 1).product_files)
-        except (PulseDatabaseMissingObject, PulseDatabaseError, PulseError):
-            return {}
+        previous_version = self._get_previous_version()
+        return dict(previous_version.product_files) if previous_version else {}
 
-    def _get_unchanged_products(self, product_files, product_names):
-        previous_files = self._get_previous_product_files()
+    def _get_previous_version(self):
+        if not self.version or self.version < 2:
+            return None
+        try:
+            return self.resource.get_commit(self.version - 1)
+        except (PulseDatabaseMissingObject, PulseDatabaseError, PulseError):
+            return None
+
+    def _get_unchanged_products(self, product_files, product_names, products_inputs):
+        """
+        return the products identical to the previous version : same files, and same frozen inputs. A product
+        exported again with the same bytes but another input version (ie: new textures behind inputs/) changed.
+        """
+        previous_version = self._get_previous_version()
+        if not previous_version:
+            return []
         unchanged = []
         for product in product_names:
             prefix = "/" + product + "/"
             current = {k: v for k, v in product_files.items() if k.startswith(prefix)}
-            previous = {k: v for k, v in previous_files.items() if k.startswith(prefix)}
-            if current and current == previous:
+            previous = {k: v for k, v in previous_version.product_files.items() if k.startswith(prefix)}
+            same_inputs = products_inputs.get(product, {}) == previous_version.products_inputs.get(product, {})
+            if current and current == previous and same_inputs:
                 unchanged.append(product)
         return unchanged
+
+    def _get_products_origin(self, product_names, unchanged_products):
+        """
+        return the version which really produced each product : this version, or for an unchanged product, the
+        origin of the previous version product
+        """
+        previous_origin = {}
+        if unchanged_products:
+            previous_origin = self.resource.get_commit(self.version - 1).products_origin
+        return {product: previous_origin.get(product, self.version - 1) if product in unchanged_products
+                else self.version for product in product_names}
 
     def _copy_products(self, source_directory):
         """

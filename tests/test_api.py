@@ -452,7 +452,7 @@ class TestResources(unittest.TestCase):
         subdirectory_name = "empty_subdirectory"
         work_subdir_empty_path = os.path.join(self.anna_mdl_work.directory, subdirectory_name)
         os.makedirs(work_subdir_empty_path)
-        self.anna_mdl_work.publish()
+        self.anna_mdl_work.publish(allow_unchanged_products=True)
         self.anna_mdl_work.trash()
         self.assertFalse(os.path.exists(self.anna_mdl_work.directory))
         mdl_work = self.anna_mdl.checkout()
@@ -498,7 +498,7 @@ class TestResources(unittest.TestCase):
     def test_work_update(self):
         # commit a new version (2), and trash it
         utils.add_file_to_directory(self.anna_mdl_work.directory, "new_file.txt")
-        self.anna_mdl_work.publish()
+        self.anna_mdl_work.publish(allow_unchanged_products=True)
         self.anna_mdl_work.trash()
         # checkout to version 1, and test the new file is not there
         work = self.anna_mdl.checkout(index=1)
@@ -675,7 +675,7 @@ class TestResources(unittest.TestCase):
         # test when the input has to be downloaded
         mdl_low_directory = os.path.join(self.anna_mdl_work.output_directory, "low")
         utils.add_file_to_directory(mdl_low_directory, "tex.jpg")
-        anna_mdl_commit = self.anna_mdl_work.publish()
+        anna_mdl_commit = self.anna_mdl_work.publish(allow_unchanged_products=True)   # abc is kept as is
         self.anna_mdl_work.trash()
         self.prj.purge_unused_local_products()
         self.assertFalse(os.path.exists(mdl_low_directory))
