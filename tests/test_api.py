@@ -172,10 +172,10 @@ class TestResources(unittest.TestCase):
         froga_mdl = self.prj.create_resource("froga-mdl")
         froga_mdl_work = froga_mdl.checkout()
         self.assertTrue(os.path.exists(os.path.join(froga_mdl_work.directory, "mdl.blend")))
-        self.assertTrue(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "mdl.abc")))
+        # the expected products are created empty
+        self.assertEqual(os.listdir(os.path.join(froga_mdl_work.product_directory, "abc")), [])
 
         # assert template products state are restored after commit, on demand
-        os.remove(os.path.join(froga_mdl_work.product_directory, "abc", "mdl.abc"))
         utils.add_file_to_directory(os.path.join(froga_mdl_work.product_directory, "abc"), "extra.abc")
         froga_mdl_work.publish(restore_template_products=True, allow_incomplete=True)   # mdl.abc is removed
         self.assertFalse(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "extra.abc")))
@@ -184,7 +184,7 @@ class TestResources(unittest.TestCase):
         # assert the products are not restored after checkout by default, and the last ones on demand
         froga_mdl_work.trash()
         froga_mdl_work = froga_mdl.checkout()
-        self.assertFalse(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc")))
+        self.assertEqual(os.listdir(os.path.join(froga_mdl_work.product_directory, "abc")), [])
         froga_mdl_work.trash()
         froga_mdl_work = froga_mdl.checkout(restore_products="last")
         self.assertTrue(os.path.exists(os.path.join(froga_mdl_work.product_directory, "abc", "extra.abc")))
@@ -324,9 +324,13 @@ class TestResources(unittest.TestCase):
         os.makedirs(template_work.output_directory + "/main/empty_directory")
         template_work.publish()
 
-        # by default checkout restore product data
+        # by default checkout creates the expected products, empty
         resource = self.prj.create_resource("joe-shapes")
         work = resource.checkout()
+        self.assertEqual(os.listdir(work.output_directory + "/main"), [])
+        # and restores the template products on demand
+        work.trash()
+        work = resource.checkout(restore_products="template")
         self.assertTrue(os.path.exists(work.output_directory + "/main/test.abc"))
         self.assertTrue(os.path.exists(work.output_directory + "/main/empty_directory"))
 
@@ -454,7 +458,7 @@ class TestResources(unittest.TestCase):
         subdirectory_name = "empty_subdirectory"
         work_subdir_empty_path = os.path.join(self.anna_mdl_work.directory, subdirectory_name)
         os.makedirs(work_subdir_empty_path)
-        self.anna_mdl_work.publish(allow_unchanged_products=True)
+        self.anna_mdl_work.publish()
         self.anna_mdl_work.trash()
         self.assertFalse(os.path.exists(self.anna_mdl_work.directory))
         mdl_work = self.anna_mdl.checkout()
@@ -477,8 +481,8 @@ class TestResources(unittest.TestCase):
             self.anna_mdl.get_index("any_tag")
 
     def test_work_get_file_changes(self):
-        # test nothing is returned if nothing change
-        self.assertTrue(self.anna_mdl_work.status() == {})
+        # test nothing is returned if nothing change, but the previous version products, not exported again yet
+        self.assertEqual(self.anna_mdl_work.status(), {'product-/abc/anna.abc': 'removed'})
         # test nothing is returned if only the modification date change
         # test nothing is returned if only a empty directory is added
         # test edited file is returned when a work file is changed
@@ -491,16 +495,16 @@ class TestResources(unittest.TestCase):
         utils.add_file_to_directory(self.anna_mdl_work.directory)
         with open(os.path.join(self.anna_mdl_work.directory, "work.blend"), "a") as work_file:
             work_file.write("something")
-        # test there's changes
-        self.assertEqual(2, len(self.anna_mdl_work.status()))
+        # test there's changes (and the previous version product, not exported again yet)
+        self.assertEqual(3, len(self.anna_mdl_work.status()))
         self.anna_mdl_work.revert()
         # test there's no more changes
-        self.assertEqual(0, len(self.anna_mdl_work.status()))
+        self.assertEqual({'product-/abc/anna.abc': 'removed'}, self.anna_mdl_work.status())
 
     def test_work_update(self):
         # commit a new version (2), and trash it
         utils.add_file_to_directory(self.anna_mdl_work.directory, "new_file.txt")
-        self.anna_mdl_work.publish(allow_unchanged_products=True)
+        self.anna_mdl_work.publish()
         self.anna_mdl_work.trash()
         # checkout to version 1, and test the new file is not there
         work = self.anna_mdl.checkout(index=1)
@@ -527,14 +531,16 @@ class TestResources(unittest.TestCase):
         self.assertEqual(self.anna_mdl_work.status(), {
             '/new_file.txt': 'added',
             '/subdir/subfile.txt': 'added',
-            '/work.blend': 'edited'
+            '/work.blend': 'edited',
+            'product-/abc/anna.abc': 'removed'
         })
         # test work file deletion is reported
         os.remove(os.path.join(self.anna_mdl_work.directory, "work.blend"))
         self.assertEqual(self.anna_mdl_work.status(), {
             '/new_file.txt': 'added',
             '/subdir/subfile.txt': 'added',
-            '/work.blend': 'removed'
+            '/work.blend': 'removed',
+            'product-/abc/anna.abc': 'removed'
         })
 
     def test_work_trash(self):
@@ -677,7 +683,7 @@ class TestResources(unittest.TestCase):
         # test when the input has to be downloaded
         mdl_low_directory = os.path.join(self.anna_mdl_work.output_directory, "low")
         utils.add_file_to_directory(mdl_low_directory, "tex.jpg")
-        anna_mdl_commit = self.anna_mdl_work.publish(allow_unchanged_products=True)   # abc is kept as is
+        anna_mdl_commit = self.anna_mdl_work.publish()   # abc is kept as is
         self.anna_mdl_work.trash()
         self.prj.purge_unused_local_products()
         self.assertFalse(os.path.exists(mdl_low_directory))

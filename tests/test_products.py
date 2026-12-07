@@ -129,9 +129,9 @@ class TestDeclarations(ProductsTestCase):
 
     def test_declaration_change_is_a_work_change(self):
         rig_work, rig_v1 = self.publish_rig_ld()
-        self.assertFalse(rig_work.status())
+        self.assertEqual(rig_work.status(), {"product-/ld/rig.blend": "removed"})
         rig_work.set_product_inputs("ld", [])
-        self.assertTrue(rig_work.status())
+        self.assertIn("/" + cfg.product_inputs_filename, rig_work.status())
 
     def test_removing_an_input_removes_it_from_declarations(self):
         work = self.prj.create_resource("anna-rig").checkout()
@@ -186,7 +186,7 @@ class TestPublishAndConsume(ProductsTestCase):
         rig_work, rig_v1 = self.publish_rig_ld()
         # the surfacing publishes new textures
         write(os.path.join(self.tex_work.add_product("ld"), "diffuse.png"), "tex ld v2")
-        tex_v2 = self.tex_work.publish(allow_unchanged_products=True)   # hd is not generated again
+        tex_v2 = self.tex_work.publish()   # hd is not generated again
         self.assertEqual(tex_v2.version, 2)
 
         rig_work.update_input("tex_ld")

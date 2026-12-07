@@ -976,22 +976,17 @@ class WorkArea(LocalProduct):
         self.version = work_data["version"]
         return self
 
-    def publish(self, comment="", restore_template_products=False, keep_products=False, allow_incomplete=False,
-                allow_template_content=False, allow_unchanged_products=False):
+    def publish(self, comment="", restore_template_products=False, keep_products=False, allow_incomplete=False):
         """
         commit the work to the repository, and publish it to the database
 
         :param comment: a user comment string
         :param keep_products: the next version starts with a copy of the published products. By default it starts
-            empty, WorkArea.restore_products can bring them back.
+            with the expected products as empty directories, WorkArea.restore_products can bring them back.
         :param restore_template_products: if the products are not kept, restore the template products
         :param allow_incomplete: publish even if a product is empty, or an expected product or file is missing
-        :param allow_template_content: publish even if products files are still identical to the template files
-            (ie: placeholders published on purpose so other departments can start)
-        :param allow_unchanged_products: publish even if products are identical to the previous version (ie: the ld
-            product is not generated again for a minor change of the hd one). Their origin version is kept.
-        :return: the created commit object. Its unchanged_products attribute lists the products identical
-            to the previous version, published with allow_unchanged_products
+        :return: the created commit object. Its unchanged_products attribute lists the products identical to the
+            previous version (same files and inputs) : they keep their origin version (products_origin)
         """
         self._check_exists_in_user_workspace()
         # check current the user permission
@@ -1005,8 +1000,10 @@ class WorkArea(LocalProduct):
         if not self.version == expected_version:
             raise PulseVersionConflict("Your version is deprecated, it should be based on " + str(last_version))
 
-        # check the work status
-        if not self.status():
+        # check the work status. A version starts with empty products : the products files missing since the
+        # previous version are not a change to publish
+        if not [change for path, change in self.status().items()
+                if not (path.startswith("product-") and change == "removed")]:
             raise PulseError("no file change to commit")
 
         # check the products structure : only products directories
@@ -1019,20 +1016,11 @@ class WorkArea(LocalProduct):
             missing_products = [p for p in self.resource.expected_products if p not in product_names]
             if missing_products:
                 problems.append("missing expected products : " + ", ".join(missing_products))
-        if not (allow_incomplete and allow_template_content):
-            template_files = self.resource.get_template_files()
             current_files = self._get_product_files()
-            missing_files = sorted(f for f in template_files if f not in current_files
+            missing_files = sorted(f for f in self.resource.get_template_files() if f not in current_files
                                    and f.split("/")[1] in product_names)
-            if missing_files and not allow_incomplete:
+            if missing_files:
                 problems.append("missing expected files : " + ", ".join(missing_files))
-            if not allow_template_content:
-                unchanged_files = sorted(f for f in template_files if f in current_files
-                                         and current_files[f]["checksum"] == template_files[f]["checksum"])
-                if unchanged_files:
-                    raise PulseError("products files still identical to the template : " + ", ".join(unchanged_files)
-                                     + " (use allow_template_content=True to publish them anyway)")
-        if not allow_incomplete:
             if problems:
                 raise PulseError("incomplete publish, " + " ; ".join(problems)
                                  + " (use allow_incomplete=True to publish anyway)")
@@ -1044,9 +1032,6 @@ class WorkArea(LocalProduct):
         }
         product_files = self._get_product_files()
         unchanged_products = self._get_unchanged_products(product_files, product_names, products_inputs)
-        if unchanged_products and not allow_unchanged_products:
-            raise PulseError("products identical to the previous version : " + ", ".join(unchanged_products)
-                             + " (use allow_unchanged_products=True to publish them anyway)")
 
         # check all inputs are registered
         for input_name, input_uri in self.get_inputs().items():
@@ -1105,7 +1090,7 @@ class WorkArea(LocalProduct):
         self.version += 1
         self.write()
 
-        # keep the products, or restore template products if needed and possible
+        # keep the products, or restore template products if needed and possible, or create the expected ones
         if keep_products:
             self._copy_products(published_version.product_directory)
         elif restore_template_products:
@@ -1113,6 +1098,8 @@ class WorkArea(LocalProduct):
                 self.restore_template_products()
             except PulseDatabaseMissingObject:
                 pass
+        else:
+            self.create_expected_products()
 
         # the next version keeps the products inputs declarations
         self.link_all_product_inputs()
@@ -1200,6 +1187,13 @@ class WorkArea(LocalProduct):
             previous_origin = self.resource.get_commit(self.version - 1).products_origin
         return {product: previous_origin.get(product, self.version - 1) if product in unchanged_products
                 else self.version for product in product_names}
+
+    def create_expected_products(self):
+        """
+        create the expected products as empty directories (the products of the last template version)
+        """
+        for product in self.resource.expected_products:
+            os.makedirs(self.get_product_path(product), exist_ok=True)
 
     def restore_products(self, products=None, version="last"):
         """
@@ -1410,12 +1404,10 @@ class WorkArea(LocalProduct):
             fu.read_data(self.data_file)["work_files"]
         )
 
-        # products files added or edited since the previous version. A version starts with empty products, so a
-        # missing product file is not a change
+        # products files added, edited or removed since the previous version
         products_diff = fu.compare_directory_content(self._get_product_files(), self._get_previous_product_files())
         for relative_path, change in products_diff.items():
-            if change != "removed":
-                diff["product-" + relative_path] = change
+            diff["product-" + relative_path] = change
         return diff
 
 
@@ -1684,16 +1676,15 @@ class Resource(PulseDbObject):
         except PulseError:
             return None
 
-    def checkout(self, index="last", restore_products="auto", resolve_conflict="error", lock=True):
+    def checkout(self, index="last", restore_products="empty", resolve_conflict="error", lock=True):
         """
         Download the resource work files in the user work space.
         Download related dependencies if they are not available in user products space
         If the incoming work have input product, those product can be in conflict with local product, by default the
         checkout process will fail with no consequence.
-        :param restore_products: could be : auto (default), none, template, or last. "auto" restores the products
-            only from the template content : the version 0, or the template for a resource without version 0.
-            "last" restores the products of the checked out version. WorkArea.restore_products can restore them
-            later.
+        :param restore_products: could be : empty (default), none, template, or last. "empty" creates the expected
+            products as empty directories (the products of the last template version). "last" restores the
+            products of the checked out version. WorkArea.restore_products can restore them later.
         :param lock: lock the resource for the current user (default). Raise PulseResourceLocked if someone
             else holds the lock.
         To checkout in another place than the user sandbox (ie: a publishing tool), use Project.set_local_roots
@@ -1775,13 +1766,8 @@ class Resource(PulseDbObject):
 
         work.write()
         # recreate last commit products from known template or from last commit
-        if restore_products == "auto":
-            if source_resource is not self:
-                restore_products = "template"
-            elif source_commit and source_commit.version == 0:
-                restore_products = "last"
-            else:
-                restore_products = "none"
+        if restore_products == "empty":
+            work.create_expected_products()
         if restore_products == "last" and source_resource is not self:
             # first checkout : no previous version of this resource, restore the template products
             restore_products = "template"
