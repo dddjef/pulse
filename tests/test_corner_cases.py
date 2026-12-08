@@ -121,7 +121,7 @@ class TestInputs(CornerCasesTestCase):
         write(os.path.join(rig.directory, "rig.blend"))
         look = self.prj.create_resource("anna-look").checkout()
         write(os.path.join(look.directory, "look.blend"))
-        look.add_input("anna-rig/work", consider_work_area=True)
+        look.add_input("anna-rig/_work", consider_work_area=True)
         with self.assertRaises(PulseError):
             look.publish()
 

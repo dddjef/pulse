@@ -69,18 +69,18 @@ class TestWorkAsInput(WorkProductTestCase):
         self.publish_textures()
         rig_work = self.prj.create_resource("anna-rig").checkout()
         rig_work.add_input("anna-tex/ld", input_name="tex_ld")
-        write(os.path.join(rig_work.directory, "anna_rig.blend"), "inputs/tex_ld/diffuse.png")
+        write(os.path.join(rig_work.directory, "anna_rig.blend"), "_inputs/tex_ld/diffuse.png")
         rig_v1 = rig_work.publish()
         self.assertIn(cfg.work_product, rig_v1.products)
 
         # on another machine, a lookdev artist takes the rig work as input
         prj_b = self.other_machine("lookdev")
         lookdev_work = prj_b.create_resource("anna-lookdev").checkout()
-        lookdev_work.add_input("anna-rig/work")
-        self.assertEqual(lookdev_work.get_inputs(), {"anna-rig/work": "anna-rig@1/work"})
+        lookdev_work.add_input("anna-rig/_work")
+        self.assertEqual(lookdev_work.get_inputs(), {"anna-rig/_work": "anna-rig@1/_work"})
 
         # the work file is there, and the path it contains reaches the texture through the rebuilt inputs
-        work_file = os.path.join(lookdev_work.input_directory, "anna-rig~work", "anna_rig.blend")
+        work_file = os.path.join(lookdev_work.input_directory, "anna-rig~_work", "anna_rig.blend")
         self.assertEqual(read(os.path.join(os.path.dirname(work_file), read(work_file))), "tex ld v1")
         # it's in the read only cache, not checked out
         rig_v1_b = prj_b.get_published_version("anna-rig@1")
@@ -92,8 +92,8 @@ class TestWorkAsInput(WorkProductTestCase):
         rig_work = self.prj.create_resource("anna-rig").checkout()
         write(os.path.join(rig_work.directory, "anna_rig.blend"), "work in progress")
         lookdev_work = self.prj.create_resource("anna-lookdev").checkout()
-        lookdev_work.add_input("anna-rig/work", consider_work_area=True)
-        linked = os.path.join(lookdev_work.input_directory, "anna-rig~work", "anna_rig.blend")
+        lookdev_work.add_input("anna-rig/_work", consider_work_area=True)
+        linked = os.path.join(lookdev_work.input_directory, "anna-rig~_work", "anna_rig.blend")
         self.assertEqual(read(linked), "work in progress")
 
 
@@ -109,7 +109,7 @@ class TestLastPerProduct(WorkProductTestCase):
         work.publish()
 
         self.assertEqual(self.prj.get_published_version("sh010-lighting").version, 2)
-        self.assertEqual(self.prj.get_published_version("sh010-lighting/work").version, 2)
+        self.assertEqual(self.prj.get_published_version("sh010-lighting/_work").version, 2)
         self.assertEqual(self.prj.get_published_version("sh010-lighting/main").version, 1)
         comp_work = self.prj.create_resource("sh010-comp").checkout()
         comp_work.add_input("sh010-lighting")
@@ -137,11 +137,11 @@ class TestMasterAndShots(WorkProductTestCase):
 
     def test_shot_version_records_the_master_version(self):
         shot_work = self.tool_project().get_resource("sh010-lighting").checkout()
-        shot_work.add_input("seq010-master/work")
-        write(os.path.join(shot_work.directory, "shot.blend"), "inputs/seq010-master~work/master.blend")
+        shot_work.add_input("seq010-master/_work")
+        write(os.path.join(shot_work.directory, "shot.blend"), "_inputs/seq010-master~_work/master.blend")
         write(os.path.join(shot_work.output_directory, "main", "lights.usda"))
         shot_v1 = shot_work.publish()
-        self.assertEqual(shot_v1.work_inputs, {"seq010-master/work": "seq010-master@1/work"})
+        self.assertEqual(shot_v1.work_inputs, {"seq010-master/_work": "seq010-master@1/_work"})
         # the path written in the shot work reaches the master work
         master_file = os.path.join(shot_work.directory, read(os.path.join(shot_work.directory, "shot.blend")))
         self.assertEqual(read(master_file), "master v1")
@@ -149,15 +149,15 @@ class TestMasterAndShots(WorkProductTestCase):
         # the master evolves, the tool updates the shot : the new shot version records the new master version
         write(os.path.join(self.master_work.directory, "master.blend"), "master v2")
         self.master_work.publish()
-        shot_work.update_input("seq010-master/work")
+        shot_work.update_input("seq010-master/_work")
         self.assertEqual(read(master_file), "master v2")
         write(os.path.join(shot_work.output_directory, "main", "lights.usda"), "lights from master v2")
         shot_v2 = shot_work.publish()
-        self.assertEqual(shot_v2.work_inputs, {"seq010-master/work": "seq010-master@2/work"})
+        self.assertEqual(shot_v2.work_inputs, {"seq010-master/_work": "seq010-master@2/_work"})
 
     def test_lighter_takes_the_shot_over(self):
         shot_work = self.tool_project().get_resource("sh010-lighting").checkout()
-        shot_work.add_input("seq010-master/work")
+        shot_work.add_input("seq010-master/_work")
         write(os.path.join(shot_work.directory, "shot.blend"), "from master")
         shot_work.publish()
 
@@ -165,7 +165,7 @@ class TestMasterAndShots(WorkProductTestCase):
         prj_b = self.other_machine("lighter")
         lighter_work = prj_b.get_resource("sh010-lighting").checkout()
         self.assertEqual(read(os.path.join(lighter_work.directory, "shot.blend")), "from master")
-        self.assertEqual(read(os.path.join(lighter_work.input_directory, "seq010-master~work", "master.blend")),
+        self.assertEqual(read(os.path.join(lighter_work.input_directory, "seq010-master~_work", "master.blend")),
                          "master v1")
 
 

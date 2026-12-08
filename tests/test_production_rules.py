@@ -57,8 +57,8 @@ class RulesTestCase(unittest.TestCase):
     def publish_rig(self):
         rig = self.prj.create_resource("anna-rig").checkout()
         rig.add_input("anna-tex/ld", input_name="tex_ld")
-        write(os.path.join(rig.directory, "anna_rig.blend"), "inputs/tex_ld/diffuse.png")
-        write(os.path.join(rig.add_product("ld", inputs=["tex_ld"]), "rig.blend"), "inputs/tex_ld/diffuse.png")
+        write(os.path.join(rig.directory, "anna_rig.blend"), "_inputs/tex_ld/diffuse.png")
+        write(os.path.join(rig.add_product("ld", inputs=["tex_ld"]), "rig.blend"), "_inputs/tex_ld/diffuse.png")
         return rig, rig.publish()
 
 
@@ -181,10 +181,10 @@ class TestProducts(RulesTestCase):
         rig = self.prj.create_resource("anna-rig").checkout()
         rig.add_input("anna-tex/ld", input_name="tex_ld")
         write(os.path.join(rig.directory, "anna_rig.blend"), "v1")
-        write(os.path.join(rig.add_product("ld", inputs=["tex_ld"]), "rig.blend"), "inputs/tex_ld/diffuse.png")
+        write(os.path.join(rig.add_product("ld", inputs=["tex_ld"]), "rig.blend"), "_inputs/tex_ld/diffuse.png")
         rig.publish(keep_products=True)
         kept = os.path.join(rig.get_product_path("ld"), "rig.blend")
-        self.assertEqual(read(kept), "inputs/tex_ld/diffuse.png")
+        self.assertEqual(read(kept), "_inputs/tex_ld/diffuse.png")
         self.assertTrue(os.stat(kept).st_mode & stat.S_IWUSR)
         # the inputs links are rebuilt, not copied
         self.assertEqual(read(os.path.join(rig.get_product_path("ld"), cfg.work_input_dir, "tex_ld", "diffuse.png")),
@@ -223,7 +223,7 @@ class TestProducts(RulesTestCase):
         self.publish_textures("tex v2")
         rig.update_input("tex_ld")
         write(os.path.join(rig.directory, "anna_rig.blend"), "new textures")
-        write(os.path.join(rig.get_product_path("ld"), "rig.blend"), "inputs/tex_ld/diffuse.png")
+        write(os.path.join(rig.get_product_path("ld"), "rig.blend"), "_inputs/tex_ld/diffuse.png")
         rig_v2 = rig.publish()
         self.assertEqual(rig_v2.unchanged_products, [])
         self.assertEqual(rig_v2.products_origin, {"ld": 2})
@@ -382,16 +382,16 @@ class TestDependencies(RulesTestCase):
 
         # what the rig uses
         self.assertEqual(self.prj.get_published_version("anna-rig@1").get_dependencies(), [
-            {"uri": "anna-tex@1/ld", "input_name": "tex_ld", "product": "work"},
+            {"uri": "anna-tex@1/ld", "input_name": "tex_ld", "product": "_work"},
             {"uri": "anna-tex@1/ld", "input_name": "tex_ld", "product": "ld"},
         ])
         # who uses the textures
         consumers = self.prj.get_published_version("anna-tex@1").get_consumers()
-        self.assertEqual(sorted(c["uri"] for c in consumers), ["anna-rig@1/ld", "anna-rig@1/work"])
+        self.assertEqual(sorted(c["uri"] for c in consumers), ["anna-rig@1/_work", "anna-rig@1/ld"])
         self.assertEqual(self.prj.get_published_version("anna-tex@1").get_consumers(product="hd"), [])
         # and through the rig, the anim : the impact of a texture change
         impacted = self.prj.get_published_version("anna-tex@1").get_consumers(recursive=True)
-        self.assertIn("sh010-anim@1/work", [c["uri"] for c in impacted])
+        self.assertIn("sh010-anim@1/_work", [c["uri"] for c in impacted])
 
     def test_override_a_deep_dependency(self):
         """the lighting takes the rig v1 (built with textures v1) and overrides the textures with v2"""
@@ -406,7 +406,7 @@ class TestDependencies(RulesTestCase):
 
         self.assertEqual(lighting.get_inputs(), {"anna-rig/ld": "anna-rig@1/ld", "tex_override": "anna-tex@2/ld"})
         tex_v2_consumers = self.prj.get_published_version("anna-tex@2").get_consumers()
-        self.assertEqual([c["uri"] for c in tex_v2_consumers], ["sh010-lighting@1/work"])
+        self.assertEqual([c["uri"] for c in tex_v2_consumers], ["sh010-lighting@1/_work"])
         # the rig v1 still sees its own textures
         rig_texture = os.path.join(lighting.input_directory, "anna-rig~ld", cfg.work_input_dir, "tex_ld",
                                    "diffuse.png")

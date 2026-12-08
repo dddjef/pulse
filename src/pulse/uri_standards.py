@@ -163,8 +163,9 @@ def check_product_name(name):
     """
     if not name or "/" in name or "\\" in name or name in (".", ".."):
         raise PulseUriError("invalid name : " + str(name))
-    if name in cfg.reserved_names:
-        raise PulseUriError("reserved name : " + name + " (" + ", ".join(cfg.reserved_names) + ")")
+    if name.startswith(cfg.reserved_prefix):
+        raise PulseUriError("reserved name : " + name + " (names starting with " + cfg.reserved_prefix
+                            + " belong to Pulse)")
 
 
 def default_input_name(uri):

@@ -394,7 +394,7 @@ class TestResources(unittest.TestCase):
         self.assertEqual(anna_mdl_resource.get_last_version(), 1)
 
         # create a sub resource
-        abc_work_product = os.path.join(anna_mdl_work.directory, "output", "abc")
+        abc_work_product = os.path.join(anna_mdl_work.output_directory, "abc")
         os.makedirs(abc_work_product)
         # now products directory should exists)
         utils.add_file_to_directory(abc_work_product, "test.abc")

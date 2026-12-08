@@ -73,42 +73,47 @@ Dependencies tracking also helps to purged unused resources. Pulse have utilitie
 Resources, work areas, products and inputs
 ==========================================
 An artist works a **resource** (``anna-rig``, ``sh010-lighting``) in a **work area** (``WorkArea``).
-A published version of a resource is a set of **products** published together : always ``work``, the work
+A published version of a resource is a set of **products** published together : always ``_work``, the work
 area state, plus the products it generates (``main`` by default, ``ld``, ``hd``, ``abc``...). Each product
 can have **inputs** : links to products of other resources. The work area inputs are the inputs of its
-``work`` product.
+``_work`` product.
 
-Products are created in the work area ``output`` directory, one directory per product. ``add_product``
+Products are created in the work area ``_output`` directory, one directory per product. ``add_product``
 validates the name and returns the directory; creating the directory by hand works too. A file directly
-in ``output`` is refused at publish, ``work`` and ``inputs`` are reserved names ::
+in ``_output`` is refused at publish.
+
+**Reserved names.** The names starting with ``_`` belong to Pulse : the work area ``_output`` and ``_inputs``
+directories, the ``_work`` product and the ``_inputs`` directory of each product. A product name can't start
+with ``_``; the input names (the entries inside ``_inputs``) can ::
 
     work.add_input("anna-tex/ld", input_name="tex_ld")
-    path = work.add_product("ld", inputs=["tex_ld"])   # output/ld/, with ld/inputs/tex_ld
+    path = work.add_product("ld", inputs=["tex_ld"])   # _output/ld/, with ld/_inputs/tex_ld
     # export the rig in path
     work.publish()
 
 A product uri is ``resource@version/product`` : ``anna-rig@3/ld``. Without product, ``main`` is used.
 Without version, the last version containing the product is used. An input links
-``{work area}/inputs/{input name}`` to the product root, and the default input name has no version
+``{work area}/_inputs/{input name}`` to the product root, and the default input name has no version
 (``anna-rig/ld``, directory ``anna-rig~ld``), so the paths written in files stay valid when the input is
 updated.
 
-A product is a self-contained unit : its files and an ``inputs`` directory with the same names as in the
-work area (none by default, see ``set_product_inputs``). A file referencing ``inputs/tex_ld/diffuse.png``
+A product is a self-contained unit : its files and an ``_inputs`` directory with the same names as in the
+work area (none by default, see ``set_product_inputs``). A file referencing ``_inputs/tex_ld/diffuse.png``
 relatively to itself stays valid in the work area, once published, and for its consumers, as long as the
-DCC exports it without remapping the paths (ie: Blender ``save_as_mainfile(copy=True, relative_remap=False)``).
+path stays inside the product (a file in a sub directory can use ``../_inputs/...``, the consumers always
+link the product root) and the DCC exports it without remapping the paths (ie: Blender ``save_as_mainfile(copy=True, relative_remap=False)``).
 The links are not stored in the repository : they are rebuilt from the database on download, and the
 inputs are downloaded transitively. Pulse never reads the files content : the declaration is given by the
 caller, typically a pipeline publisher which reads the paths with the DCC API.
 
 The work product
 ================
-The ``work`` product is the one checked out by default, as an editable work area. A published work can be
-an input like any product (``anna-rig@3/work``) : it's downloaded read only in the local cache, with its
+The ``_work`` product is the one checked out by default, as an editable work area. A published work can be
+an input like any product (``anna-rig@3/_work``) : it's downloaded read only in the local cache, with its
 own inputs rebuilt transitively, so the paths written in its files stay valid. With
 ``consider_work_area=True``, the input can link a local unpublished work area instead.
 
-A master and its shots : each shot work area takes the master work as input (``seq010-master/work``), so
+A master and its shots : each shot work area takes the master work as input (``seq010-master/_work``), so
 each shot version records in its work inputs the master version it comes from. A pipeline tool can update
 the shots from its own sandbox (``Project.set_local_roots``), producing each shot products from the shot
 work area.

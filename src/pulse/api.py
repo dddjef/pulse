@@ -671,7 +671,7 @@ class WorkArea(LocalProduct):
     def update_input(self, input_name, uri=None, consider_work_area=False, resolve_conflict="error"):
         """
         update a work input.
-        the input name is an alias, used for creating linked directory in {work}/inputs/
+        the input name is an alias, used for creating linked directory in {work}/_inputs/
         if no uri is set the last uri will be used to the last available product
         if the given uri is mutable, the last version will be used
         the new product is downloaded if needed
@@ -798,8 +798,8 @@ class WorkArea(LocalProduct):
     def set_product_inputs(self, product=cfg.default_product, inputs=()):
         """
         declare which work inputs a product uses. By default a product has no input.
-        Pulse links them in {product}/inputs/, with the same names as in the work inputs, so the
-        relative paths written in the product files (ie: inputs/tex_ld/diffuse.png) stay valid once
+        Pulse links them in {product}/_inputs/, with the same names as in the work inputs, so the
+        relative paths written in the product files (ie: _inputs/tex_ld/diffuse.png) stay valid once
         published and for its consumers. Pulse never reads the files : the declaration is given by the caller.
 
         :param product: product name, "main" by default
@@ -820,7 +820,7 @@ class WorkArea(LocalProduct):
 
     def add_product(self, product=cfg.default_product, inputs=None):
         """
-        create a product in the work area (in output/{product}/) and return its directory.
+        create a product in the work area (in _output/{product}/) and return its directory.
         Calling it on an existing product is allowed : it returns its directory.
         Creating the directory by hand gives the same result, this method validates the name first.
 
@@ -918,7 +918,7 @@ class WorkArea(LocalProduct):
         files = self._get_product_files()
         for name in sorted(os.listdir(self.product_directory)):
             if not os.path.isdir(os.path.join(self.product_directory, name)):
-                raise PulseError("products must be in a product directory (ie: output/"
+                raise PulseError("products must be in a product directory (ie: _output/"
                                  + cfg.default_product + "/), found : " + name)
             uri_standards.check_product_name(name)
             if name.lower() in [n.lower() for n in product_names]:
@@ -1162,7 +1162,7 @@ class WorkArea(LocalProduct):
     def _get_unchanged_products(self, product_files, product_names, products_inputs):
         """
         return the products identical to the previous version : same files, and same frozen inputs. A product
-        exported again with the same bytes but another input version (ie: new textures behind inputs/) changed.
+        exported again with the same bytes but another input version (ie: new textures behind _inputs/) changed.
         """
         previous_version = self._get_previous_version()
         if not previous_version:

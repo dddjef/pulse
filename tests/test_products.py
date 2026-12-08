@@ -60,8 +60,8 @@ class ProductsTestCase(unittest.TestCase):
         rig_work = self.prj.create_resource("anna-rig").checkout()
         rig_work.add_input("anna-tex/ld", input_name="tex_ld")
         # the work file and the exported rig reference the texture through inputs/, without "../"
-        write(os.path.join(rig_work.directory, "anna_rig.blend"), "inputs/tex_ld/diffuse.png")
-        write(os.path.join(rig_work.add_product("ld", inputs=["tex_ld"]), "rig.blend"), "inputs/tex_ld/diffuse.png")
+        write(os.path.join(rig_work.directory, "anna_rig.blend"), "_inputs/tex_ld/diffuse.png")
+        write(os.path.join(rig_work.add_product("ld", inputs=["tex_ld"]), "rig.blend"), "_inputs/tex_ld/diffuse.png")
         return rig_work, rig_work.publish("rig ld")
 
 
@@ -197,7 +197,7 @@ class TestPublishAndConsume(ProductsTestCase):
 
         # a new version starts with empty products : the publisher exports the rig again, and the
         # consumer gets the new textures
-        write(os.path.join(rig_work.get_product_path("ld"), "rig.blend"), "inputs/tex_ld/diffuse.png")
+        write(os.path.join(rig_work.get_product_path("ld"), "rig.blend"), "_inputs/tex_ld/diffuse.png")
         rig_v2 = rig_work.publish("new textures")
         self.assertEqual(rig_v2.products_inputs, {"ld": {"tex_ld": "anna-tex@2/ld"}})
         prj_b = self.other_machine("animator")
@@ -244,9 +244,22 @@ class TestProductsApi(ProductsTestCase):
 
     def test_add_product_refuses_reserved_and_invalid_names(self):
         work = self.prj.create_resource("anna-mdl").checkout()
-        for name in (cfg.work_product, cfg.work_input_dir, "a/b", ".."):
+        for name in (cfg.work_product, cfg.work_input_dir, "_preview", "a/b", ".."):
             with self.assertRaises(PulseError):
                 work.add_product(name)
+
+    def test_names_starting_with_underscore_belong_to_pulse(self):
+        work = self.prj.create_resource("anna-mdl").checkout()
+        write(os.path.join(work.directory, "mdl.blend"))
+        write(os.path.join(work.output_directory, "_preview", "mdl.abc"))
+        with self.assertRaises(PulseError):
+            work.publish()
+
+    def test_input_name_can_start_with_underscore(self):
+        # the rule applies to product names and the inputs directory, not to the entries inside it
+        work = self.prj.create_resource("anna-rig").checkout()
+        work.add_input("anna-tex/ld", input_name="_tex_ld")
+        self.assertEqual(read(os.path.join(work.input_directory, "_tex_ld", "diffuse.png")), "tex ld v1")
 
     def test_add_product_with_inputs(self):
         work = self.prj.create_resource("anna-rig").checkout()
