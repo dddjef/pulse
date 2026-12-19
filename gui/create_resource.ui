@@ -7,7 +7,7 @@
     <x>0</x>
     <y>0</y>
     <width>401</width>
-    <height>294</height>
+    <height>360</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -56,7 +56,7 @@
      </layout>
     </widget>
    </item>
-   <item row="8" column="0" colspan="6">
+   <item row="11" column="0" colspan="6">
     <widget class="QPushButton" name="createResource_pushButton">
      <property name="text">
       <string>Create Resource</string>
@@ -78,6 +78,30 @@
    </item>
    <item row="6" column="1">
     <widget class="QComboBox" name="repository_comboBox"/>
+   </item>
+   <item row="9" column="0">
+    <widget class="QLabel" name="label_3">
+     <property name="text">
+      <string>Source Resource</string>
+     </property>
+    </widget>
+   </item>
+   <item row="9" column="1">
+    <widget class="QLineEdit" name="sourceResource_lineEdit">
+     <property name="placeholderText">
+      <string>optional, ie: _template-rig or anna-rig</string>
+     </property>
+    </widget>
+   </item>
+   <item row="10" column="0" colspan="2">
+    <widget class="QCheckBox" name="publishTemplate_checkBox">
+     <property name="text">
+      <string>Publish the version 0 from the template</string>
+     </property>
+     <property name="checked">
+      <bool>true</bool>
+     </property>
+    </widget>
    </item>
    <item row="7" column="1">
     <spacer name="verticalSpacer_2">

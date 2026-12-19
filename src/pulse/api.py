@@ -2018,6 +2018,15 @@ class Project(PulseDbObject):
 
         return self.cnx.db.find_uris(self.name, "PublishedVersion", uri_pattern)
 
+    def list_resources(self, uri_pattern="*"):
+        """
+        return the sorted uris of the project resources matching the pattern (glob), the templates included
+
+        :param uri_pattern: ie : "anna-*" or "*-rig"
+        :return: uri list
+        """
+        return sorted(self.cnx.db.find_uris(self.name, "Resource", uri_pattern))
+
     def list_work_areas(self, uri_pattern="*"):
         """
         return the list of work resource in user sandbox
@@ -2235,6 +2244,15 @@ class Connection:
         return repositories
 
     def get_projects(self):
+        """
+        return the project names. Offline, the projects already opened online on this computer with this
+        connection path.
+        """
+        if self.offline:
+            path = get_local_registry_path()
+            registry = fu.read_data(path) if os.path.exists(path) else {}
+            prefix = str(self.path) + "|"
+            return sorted(key[len(prefix):] for key in registry if key.startswith(prefix))
         return self.db.get_projects()
 
     def create_project(self,

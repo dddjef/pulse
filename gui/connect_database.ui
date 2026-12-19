@@ -115,6 +115,13 @@ p, li { white-space: pre-wrap; }
       </spacer>
      </item>
      <item>
+      <widget class="QCheckBox" name="offline_checkBox">
+       <property name="text">
+        <string>Offline (local work areas and cache only)</string>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QPushButton" name="connectButton">
        <property name="text">
         <string>Connect</string>

@@ -481,6 +481,9 @@ class TestOffline(RulesTestCase):
         with self.assertRaises(PulseOfflineError):
             anim.publish()
 
+    def test_projects_list_offline(self):
+        self.assertIn(project_name, self.offline_cnx.get_projects())
+
     def test_project_never_opened_online(self):
         with self.assertRaises(PulseError):
             self.offline_cnx.get_project("unknown_project")

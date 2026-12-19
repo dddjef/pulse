@@ -29,10 +29,13 @@ shot_anim_work.add_input("joe-rig.proxy")
 shot_anim_work.publish()
 
 Pulse is just a library, it's up to you to automatize and configure it to your needs.
-You will find a example CLI and a GUI provided with this project
+You will find a example CLI and a GUI provided with this project. The GUI needs PyQt5
+(``pip install -e .[gui]``) and starts with ``python gui/pulse_gui.py`` : the Project view lists the resources,
+their versions and the products of each version, the Sandbox view lists the work areas being worked, with
+their products and inputs.
 Pulse library is written in pure python, requires Python 3.11+, and is tested on Windows, Linux and macOS.
 
-Run the tests with ``pip install -e . pytest`` then ``pytest``. MySQL and FTP adapter tests need a
+Run the tests with ``pip install -e . pytest`` then ``pytest`` (the GUI tests are skipped without PyQt5). MySQL and FTP adapter tests need a
 ``tests/custom_adapters_config.ini`` file and are skipped otherwise.
 
 Version Control System

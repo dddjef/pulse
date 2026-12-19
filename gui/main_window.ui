@@ -237,7 +237,7 @@
           </property>
           <column>
            <property name="text">
-            <string>projet</string>
+            <string>Name</string>
            </property>
           </column>
          </widget>
@@ -429,7 +429,7 @@
     <bool>false</bool>
    </property>
    <property name="text">
-    <string>Products in Local Cache</string>
+    <string>Local Cache</string>
    </property>
   </action>
  </widget>

@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="windowTitle">
-   <string>Edit Inputs Product</string>
+   <string>Edit Inputs</string>
   </property>
   <layout class="QGridLayout" name="gridLayout">
    <item row="1" column="0">
@@ -55,6 +55,13 @@
        </property>
        <layout class="QVBoxLayout" name="verticalLayout_2">
         <item>
+         <widget class="QLineEdit" name="uri_lineEdit">
+          <property name="placeholderText">
+           <string>URI, ie: anna-tex/ld (empty : the product selected in the tree)</string>
+          </property>
+         </widget>
+        </item>
+        <item>
          <layout class="QHBoxLayout" name="horizontalLayout_2">
           <item>
            <widget class="QLineEdit" name="customInputName_lineEdit">
@@ -62,7 +69,7 @@
              <bool>true</bool>
             </property>
             <property name="placeholderText">
-             <string>Custom Input Name</string>
+             <string>Custom input name (optional)</string>
             </property>
            </widget>
           </item>
@@ -71,7 +78,7 @@
         <item>
          <widget class="QPushButton" name="addInput_pushButton">
           <property name="text">
-           <string>Add Input From Selected Product</string>
+           <string>Add Input</string>
           </property>
          </widget>
         </item>

@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="windowTitle">
-   <string>Products in Local Cache</string>
+   <string>Versions in Local Cache</string>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
    <item>
@@ -53,6 +53,13 @@
     <widget class="QPushButton" name="process_pushButton">
      <property name="text">
       <string>Remove Selected Products From Local Cache</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QPushButton" name="purge_pushButton">
+     <property name="text">
+      <string>Purge Unused Products (older than the unused days)</string>
      </property>
     </widget>
    </item>
